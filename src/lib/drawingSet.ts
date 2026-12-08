@@ -1,0 +1,64 @@
+// The drawing set: top, front, right side and axonometric views of the molecule on one sheet, at one scale, laid
+// out in third-angle projection as on an engineering drawing. The top view sits over the front view and shares its
+// left-right axis; the side view sits to the right and shares its up-down axis, so features line up across views.
+import { viewRotation, type DrawingView } from '../molecule/axes'
+import { fitBox, viewBox, type Box } from './marks'
+
+export interface SetCell {
+  view: DrawingView
+  number: number
+  title: string
+  /** The cell on the sheet, in output px. The picture fills it above the title band. */
+  x: number
+  y: number
+  w: number
+  h: number
+  /** Height of the picture: the cell less its title band. */
+  picture: number
+  rotation: [number, number, number, number]
+  pan: [number, number]
+  box: Box
+}
+
+export const SET_TITLES: Record<DrawingView, string> = { top: 'Top', axo: 'Axonometric', front: 'Front', side: 'Right side' }
+
+/** Cells of the set in a frame of `width` x `height` output px; `u` is one sheet pixel in output px. */
+export function layoutSet(
+  position: Float32Array,
+  radius: Float32Array,
+  count: number,
+  axes: number[][],
+  width: number,
+  height: number,
+  u: number,
+): { cells: SetCell[]; scale: number } {
+  const order: DrawingView[] = ['top', 'axo', 'front', 'side']
+  const titleBand = 30 * u
+  const w = width / 2
+  const h = height / 2
+  const cells = order.map((view, k) => {
+    const rotation = viewRotation(axes, view)
+    const box = viewBox(position, radius, count, rotation)
+    return {
+      view,
+      number: k + 1,
+      title: SET_TITLES[view],
+      x: (k % 2) * w,
+      y: Math.floor(k / 2) * h,
+      w,
+      h,
+      picture: h - titleBand,
+      rotation,
+      pan: [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2] as [number, number],
+      box,
+    }
+  })
+  // One scale for all four: the one that fits the largest view, with room for its dimensions.
+  const scale = Math.min(...cells.map((c) => fitBox(c.box, c.w, c.picture, 0.62).scale))
+  const front = cells.find((c) => c.view === 'front')!
+  for (const c of cells) {
+    if (c.view === 'top') c.pan = [front.pan[0], c.pan[1]]
+    if (c.view === 'side') c.pan = [c.pan[0], front.pan[1]]
+  }
+  return { cells, scale }
+}

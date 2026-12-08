@@ -1,0 +1,293 @@
+// Reads mmCIF (PDBx), the format every PDB entry has, including the large ones with no .pdb file.
+// Uses _atom_site for atoms, _entity and _struct_asym for molecule names, and _pdbx_struct_assembly_gen with
+// _pdbx_struct_oper_list for biological assemblies. Chains are named by their author ids, as in PDB files.
+import { ParseError, parsePdb, tidyName } from './pdb'
+import { StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
+
+type Loop = { fields: string[]; rows: string[][] }
+
+/** Splits a CIF file into data items and loops, by category. Values '.' and '?' are kept as written. */
+export function readCif(text: string): { items: Map<string, string>; loops: Map<string, Loop> } {
+  const items = new Map<string, string>()
+  const loops = new Map<string, Loop>()
+  const tokens = tokenize(text)
+  let i = 0
+  while (i < tokens.length) {
+    const t = tokens[i]
+    if (t === 'loop_') {
+      i++
+      const fields: string[] = []
+      while (i < tokens.length && tokens[i].startsWith('_')) fields.push(tokens[i++])
+      const values: string[] = []
+      while (i < tokens.length && !isKeyword(tokens[i])) values.push(tokens[i++])
+      if (!fields.length) continue
+      const category = fields[0].split('.')[0]
+      const rows: string[][] = []
+      for (let r = 0; r + fields.length <= values.length; r += fields.length) rows.push(values.slice(r, r + fields.length))
+      loops.set(category, { fields: fields.map((f) => f.split('.')[1] ?? f), rows })
+    } else if (t.startsWith('_')) {
+      const value = tokens[i + 1]
+      if (value !== undefined && !isKeyword(value)) {
+        items.set(t, value)
+        i += 2
+      } else i++
+    } else i++
+  }
+  // Single-row categories written as items work like a loop of one row.
+  const byCategory = new Map<string, { fields: string[]; values: string[] }>()
+  for (const [key, value] of items) {
+    const [category, field] = key.split('.')
+    if (!field) continue
+    let c = byCategory.get(category)
+    if (!c) byCategory.set(category, (c = { fields: [], values: [] }))
+    c.fields.push(field)
+    c.values.push(value)
+  }
+  for (const [category, c] of byCategory) if (!loops.has(category)) loops.set(category, { fields: c.fields, rows: [c.values] })
+  return { items, loops }
+}
+
+function isKeyword(t: string) {
+  return t === 'loop_' || t.startsWith('_') || t.startsWith('data_') || t.startsWith('save_')
+}
+
+function tokenize(text: string): string[] {
+  const out: string[] = []
+  const n = text.length
+  let i = 0
+  let lineStart = true
+  while (i < n) {
+    const c = text.charCodeAt(i)
+    if (c === 10 || c === 13) {
+      i++
+      lineStart = true
+      continue
+    }
+    if (c === 32 || c === 9) {
+      i++
+      lineStart = false
+      continue
+    }
+    if (c === 35) {
+      // # comment to the end of the line
+      while (i < n && text.charCodeAt(i) !== 10) i++
+      continue
+    }
+    if (c === 59 && lineStart) {
+      // ; text field ; at the start of a line
+      const end = text.indexOf('\n;', i + 1)
+      const stop = end < 0 ? n : end
+      out.push(text.slice(i + 1, stop).trim())
+      i = stop + 2
+      lineStart = false
+      continue
+    }
+    if (c === 39 || c === 34) {
+      // quoted value: ends at the same quote followed by a space or line end
+      let j = i + 1
+      while (j < n) {
+        if (text.charCodeAt(j) === c) {
+          const next = text.charCodeAt(j + 1)
+          if (j + 1 >= n || next === 32 || next === 9 || next === 10 || next === 13) break
+        }
+        j++
+      }
+      out.push(text.slice(i + 1, j))
+      i = j + 1
+      lineStart = false
+      continue
+    }
+    let j = i
+    while (j < n) {
+      const d = text.charCodeAt(j)
+      if (d === 32 || d === 9 || d === 10 || d === 13) break
+      j++
+    }
+    out.push(text.slice(i, j))
+    i = j
+    lineStart = false
+  }
+  return out
+}
+
+function column(loop: Loop | undefined, name: string) {
+  return loop ? loop.fields.indexOf(name) : -1
+}
+
+const blank = (v: string | undefined) => v === undefined || v === '.' || v === '?'
+
+export function parseMmcif(text: string, fallbackId = ''): Structure {
+  const { loops } = readCif(text)
+  const atoms = loops.get('_atom_site')
+  if (!atoms || !atoms.rows.length) {
+    throw new ParseError('This file has no atoms. An mmCIF file lists them in its _atom_site table.')
+  }
+  const col = (name: string) => column(atoms, name)
+  const cGroup = col('group_PDB')
+  const cX = col('Cartn_x')
+  const cY = col('Cartn_y')
+  const cZ = col('Cartn_z')
+  const cEl = col('type_symbol')
+  const cAtom = col('auth_atom_id') >= 0 ? col('auth_atom_id') : col('label_atom_id')
+  const cAlt = col('label_alt_id')
+  const cRes = col('auth_comp_id') >= 0 ? col('auth_comp_id') : col('label_comp_id')
+  const cSeq = col('auth_seq_id') >= 0 ? col('auth_seq_id') : col('label_seq_id')
+  const cIns = col('pdbx_PDB_ins_code')
+  const cChain = col('auth_asym_id') >= 0 ? col('auth_asym_id') : col('label_asym_id')
+  const cLabelAsym = col('label_asym_id')
+  const cEntity = col('label_entity_id')
+  const cModel = col('pdbx_PDB_model_num')
+  if (cX < 0 || cY < 0 || cZ < 0) throw new ParseError('This mmCIF file has no atom coordinates (Cartn_x, Cartn_y, Cartn_z).')
+
+  const b = new StructureBuilder()
+  const warnings: string[] = []
+  const notes: string[] = []
+  const seen = new Set<string>()
+  let skippedAlt = 0
+  let firstModel: string | null = null
+  const models = new Set<string>()
+  const labelToAuth = new Map<string, string>()
+  const entityOfChain = new Map<string, string>()
+  for (const r of atoms.rows) {
+    const model = cModel >= 0 ? r[cModel] : '1'
+    models.add(model)
+    if (firstModel === null) firstModel = model
+    if (model !== firstModel) continue
+    const x = parseFloat(r[cX])
+    const y = parseFloat(r[cY])
+    const z = parseFloat(r[cZ])
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue
+    const chain = cChain >= 0 ? r[cChain] : 'A'
+    const atomName = cAtom >= 0 ? r[cAtom] : 'X'
+    const resSeq = cSeq >= 0 ? parseInt(r[cSeq], 10) || 0 : 0
+    const ins = cIns >= 0 && !blank(r[cIns]) ? r[cIns] : ''
+    const alt = cAlt >= 0 && !blank(r[cAlt]) ? r[cAlt] : ''
+    if (alt) {
+      const key = `${chain}|${resSeq}|${ins}|${atomName}`
+      if (seen.has(key)) {
+        skippedAlt++
+        continue
+      }
+      seen.add(key)
+    }
+    if (cLabelAsym >= 0) labelToAuth.set(r[cLabelAsym], chain)
+    if (cEntity >= 0 && !entityOfChain.has(chain) && r[cGroup] === 'ATOM') entityOfChain.set(chain, r[cEntity])
+    const el = cEl >= 0 ? r[cEl] : atomName[0]
+    const element = el.length === 2 ? el[0].toUpperCase() + el[1].toLowerCase() : el.toUpperCase()
+    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, cGroup >= 0 && r[cGroup] === 'HETATM')
+  }
+  if (b.count === 0) throw new ParseError('This file has no readable atoms.')
+  if (skippedAlt) notes.push(`${seen.size.toLocaleString('en-US')} atoms have alternate positions; the first of each is drawn.`)
+  if (models.size > 1) notes.push(`Drawing model 1 of ${models.size}.`)
+
+  // Molecule names: _entity.pdbx_description, one per entity id.
+  const entityLoop = loops.get('_entity')
+  const entities: Entity[] = []
+  const entityIndex = new Map<string, number>()
+  if (entityLoop) {
+    const cId = column(entityLoop, 'id')
+    const cDesc = column(entityLoop, 'pdbx_description')
+    const cType = column(entityLoop, 'type')
+    for (const r of entityLoop.rows) {
+      if (cType >= 0 && r[cType] !== 'polymer') continue
+      entityIndex.set(r[cId], entities.length)
+      entities.push({ name: tidyName(blank(r[cDesc]) ? `Molecule ${r[cId]}` : r[cDesc]), kind: 'polymer' })
+    }
+  }
+  const chainEntity = new Map<string, number>()
+  for (const [chain, e] of entityOfChain) {
+    const index = entityIndex.get(e)
+    if (index !== undefined) chainEntity.set(chain, index)
+  }
+
+  const structLoop = loops.get('_struct')
+  const title = structLoop ? (structLoop.rows[0]?.[column(structLoop, 'title')] ?? '') : ''
+  const entryLoop = loops.get('_entry')
+  const id = entryLoop ? (entryLoop.rows[0]?.[column(entryLoop, 'id')] ?? '') : ''
+
+  return b.finish({
+    id: blank(id) ? fallbackId : id,
+    title: blank(title) ? '' : title.replace(/\s+/g, ' ').trim(),
+    format: 'mmcif',
+    entities,
+    entityOfChain: chainEntity,
+    polymerHet: new Set(['MSE']),
+    assemblies: readAssemblies(loops, labelToAuth),
+    modelCount: Math.max(1, models.size),
+    warnings,
+    notes,
+  })
+}
+
+function readAssemblies(loops: Map<string, Loop>, labelToAuth: Map<string, string>): Assembly[] {
+  const gen = loops.get('_pdbx_struct_assembly_gen')
+  const opers = loops.get('_pdbx_struct_oper_list')
+  if (!gen || !opers) return []
+  const ops = new Map<string, number[]>()
+  const oc = (n: string) => column(opers, n)
+  const cId = oc('id')
+  const names = ['matrix[1][1]', 'matrix[1][2]', 'matrix[1][3]', 'vector[1]', 'matrix[2][1]', 'matrix[2][2]', 'matrix[2][3]', 'vector[2]', 'matrix[3][1]', 'matrix[3][2]', 'matrix[3][3]', 'vector[3]'].map(oc)
+  if (names.some((c) => c < 0)) return []
+  for (const r of opers.rows) ops.set(r[cId], names.map((c) => parseFloat(r[c])))
+  const cAsm = column(gen, 'assembly_id')
+  const cExpr = column(gen, 'oper_expression')
+  const cList = column(gen, 'asym_id_list')
+  const byId = new Map<string, Assembly>()
+  for (const r of gen.rows) {
+    const asmId = r[cAsm]
+    let asm = byId.get(asmId)
+    if (!asm) byId.set(asmId, (asm = { id: asmId, groups: [] }))
+    const chains = [...new Set(r[cList].split(',').map((s) => labelToAuth.get(s.trim()) ?? s.trim()))]
+    const matrices = expandOperators(r[cExpr], ops)
+    if (matrices.length) asm.groups.push({ chains, operators: matrices })
+  }
+  return [...byId.values()].filter((a) => a.groups.length)
+}
+
+/** "1", "1,2,5", "(1-60)", "(1-60)(61)" (a product, applied right to left) into 3 x 4 matrices. */
+export function expandOperators(expr: string, ops: Map<string, number[]>): number[][] {
+  const groups = expr.includes('(') ? [...expr.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]) : [expr]
+  const lists = groups.map((g) =>
+    g.split(',').flatMap((part) => {
+      const [a, b] = part.split('-').map((s) => s.trim())
+      if (b !== undefined && /^\d+$/.test(a) && /^\d+$/.test(b)) {
+        const out: string[] = []
+        for (let k = Number(a); k <= Number(b); k++) out.push(String(k))
+        return out
+      }
+      return [part.trim()]
+    }),
+  )
+  let result: number[][] = [[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]]
+  for (let gi = lists.length - 1; gi >= 0; gi--) {
+    const next: number[][] = []
+    for (const id of lists[gi]) {
+      const m = ops.get(id)
+      if (!m) continue
+      for (const r of result) next.push(compose(m, r))
+    }
+    result = next
+  }
+  return result
+}
+
+/** a after b, both 3 x 4 row-major affine matrices. */
+function compose(a: number[], b: number[]): number[] {
+  const out = new Array<number>(12)
+  for (let row = 0; row < 3; row++) {
+    for (let c = 0; c < 4; c++) {
+      let v = c === 3 ? a[row * 4 + 3] : 0
+      for (let k = 0; k < 3; k++) v += a[row * 4 + k] * b[k * 4 + c]
+      out[row * 4 + c] = v
+    }
+  }
+  return out
+}
+
+/** Reads a PDB or mmCIF file, deciding by its contents (an mmCIF file starts with data_). */
+export function parseStructure(text: string, name = ''): Structure {
+  const head = text.slice(0, 2000)
+  const id = name.replace(/\.[^.]+$/, '').toUpperCase()
+  if (/^\s*data_/m.test(head) || /\.cif$/i.test(name)) return parseMmcif(text, id)
+  return parsePdb(text, id)
+}

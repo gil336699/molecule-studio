@@ -1,0 +1,836 @@
+// Molecule Studio: a drawing sheet in the style of gil336699.github.io, with the molecule in the drawing space, the
+// controls down the right as a title block of sections, and a strip of views under the drawing.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { buildDrawList, DEFAULT_APPEARANCE, type Appearance } from './molecule/appearance'
+import { faceRotation, principalAxes, viewRotation } from './molecule/axes'
+import { KIND, type Structure } from './molecule/structure'
+import { cloneRecipe, PRESETS, type PresetId, type Recipe } from './illustrate/recipe'
+import type { ViewState } from './render/renderer'
+import { countSpheres, describeMolecule, describeSphere, extents, legendRows, type MoleculeInfo } from './app/model'
+import { downloadEntry, SAMPLES, sampleUrl } from './app/samples'
+import { parseInWorker } from './worker/client'
+import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, serializeProject, type ExportOptions, type Project, type SheetOptions, type Source, type ViewName } from './lib/project'
+import { exportSheet, sheetSize } from './lib/exportSheet'
+import { layoutSet } from './lib/drawingSet'
+import { rotationRows } from './lib/marks'
+import { drawingScale, formatScale } from './lib/units'
+import { Viewport, type ViewportHandle } from './components/Viewport'
+import { MoleculePanel } from './components/MoleculePanel'
+import { LookPanel } from './components/LookPanel'
+import { SheetPanel } from './components/SheetPanel'
+import { ConfirmDialog, HelpDialog, QuickStart } from './components/Dialogs'
+import { TooltipLayer } from './components/Tooltip'
+import { Logo, ZoneStrips } from './components/Sheet'
+import { Button, Seg } from './components/controls'
+
+const VERSION = __APP_VERSION__
+/** More spheres than this would need hundreds of MB of graphics memory; such assemblies are refused. */
+const SPHERE_LIMIT = 3_000_000
+const QUICK_START_KEY = 'molecule-studio.quick-start-seen'
+
+interface Doc {
+  serial: number
+  structure: Structure
+  info: MoleculeInfo
+  source: Source
+}
+
+/** What to do once a new molecule is drawn: fit a named view, or restore a saved view. */
+type Pending = { viewName: ViewName; view?: ViewState }
+
+type Status = { text: string; tone: 'info' | 'warn' } | null
+type Tab = 'molecule' | 'look' | 'sheet'
+
+const VIEW_NUMBER: Record<ViewName, string> = { front: '1', side: '2', top: '3', axo: '4', ligand: '5', free: '–' }
+const VIEW_NAME: Record<ViewName, string> = { front: 'Front', side: 'Right side', top: 'Top', axo: 'Axonometric', ligand: 'Facing the ligand', free: 'Free view' }
+
+export default function App() {
+  const sheetEl = useRef<HTMLDivElement>(null)
+  const viewport = useRef<ViewportHandle>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const serial = useRef(0)
+  const pending = useRef<Pending | null>(null)
+  const namedRotation = useRef<[number, number, number, number] | null>(null)
+  const lastList = useRef<{ serial: number; center: [number, number, number] } | null>(null)
+
+  const [doc, setDoc] = useState<Doc | null>(null)
+  const [appearance, setAppearance] = useState<Appearance>(() => structuredClone(DEFAULT_APPEARANCE))
+  const [preset, setPreset] = useState<PresetId | 'custom'>('drawing')
+  const [basePreset, setBasePreset] = useState<PresetId>('drawing')
+  const [recipe, setRecipe] = useState<Recipe>(() => cloneRecipe(PRESETS.drawing.recipe))
+  const [sheet, setSheet] = useState<SheetOptions>(DEFAULT_SHEET)
+  const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT)
+  const [view, setView] = useState<ViewState>({ rotation: [0, 0, 0, 1], pan: [0, 0], scale: 10 })
+  const [viewName, setViewName] = useState<ViewName>('front')
+  const [frame, setFrame] = useState({ width: 900, height: 600 })
+  const [dirty, setDirty] = useState(false)
+  const [status, setStatus] = useState<Status>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [exporting, setExporting] = useState<number | null>(null)
+  const [tab, setTab] = useState<Tab>('molecule')
+  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void }>(() => (localStorage.getItem(QUICK_START_KEY) ? null : 'quick'))
+  const [dragging, setDragging] = useState(false)
+
+  // Routine messages fade; warnings stay until the next action.
+  useEffect(() => {
+    if (!status || status.tone === 'warn') return
+    const t = window.setTimeout(() => setStatus(null), 5000)
+    return () => clearTimeout(t)
+  }, [status])
+
+  const structure = doc?.structure ?? null
+  const info = doc?.info ?? null
+  const geometryKey = doc
+    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
+    : ''
+  const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance) : null), [doc, appearance])
+  const axes = useMemo(() => (list && list.count ? principalAxes(list.position, list.count) : null), [list])
+  const legend = useMemo(() => (doc ? legendRows(doc.structure, doc.info, appearance) : []), [doc, appearance])
+  const size3 = useMemo(() => (list && axes ? extents(list, axes) : null), [list, axes])
+  const copies = useMemo(() => {
+    const asm = structure?.assemblies.find((x) => x.id === appearance.assembly)
+    return asm ? Math.max(...asm.groups.map((g) => g.operators.length)) : 1
+  }, [structure, appearance.assembly])
+  const hasLigand = useMemo(() => {
+    if (!list || !structure) return false
+    for (let i = 0; i < list.count; i++) if (structure.kind[list.atom[i]] === KIND.ligand) return true
+    return false
+  }, [list, structure])
+
+  const rotationFor = useCallback(
+    (name: ViewName): [number, number, number, number] | null => {
+      if (!axes || !list || !structure) return null
+      if (name === 'free') return null
+      if (name !== 'ligand') return viewRotation(axes, name)
+      let x = 0
+      let y = 0
+      let z = 0
+      let n = 0
+      for (let i = 0; i < list.count; i++) {
+        if (structure.kind[list.atom[i]] !== KIND.ligand) continue
+        x += list.position[i * 3]
+        y += list.position[i * 3 + 1]
+        z += list.position[i * 3 + 2]
+        n++
+      }
+      return n ? faceRotation([x / n, y / n, z / n], axes) : null
+    },
+    [axes, list, structure],
+  )
+
+  const showView = useCallback(
+    (name: ViewName) => {
+      const rotation = rotationFor(name)
+      if (!rotation || !viewport.current) return
+      namedRotation.current = rotation
+      const v = viewport.current.fitTo(rotation)
+      setView(v)
+      setViewName(name)
+      setSheet((s) => (s.layout === 'set' ? { ...s, layout: 'single' } : s))
+      setDirty(true)
+    },
+    [rotationFor],
+  )
+
+  // Once a new molecule is drawn: its first view. When the same molecule changes what is drawn, keep it in place:
+  // the spheres are centred on what is drawn, so the centre moves, and the view moves with it.
+  useEffect(() => {
+    if (!list || !doc || !viewport.current) return
+    const prev = lastList.current
+    lastList.current = { serial: doc.serial, center: list.center }
+    const p = pending.current
+    if (p) {
+      pending.current = null
+      if (p.view) {
+        viewport.current.setView(p.view)
+        setView(p.view)
+        setViewName(p.viewName)
+        namedRotation.current = p.viewName === 'free' ? null : p.view.rotation
+      } else {
+        const rotation = rotationFor(p.viewName) ?? rotationFor('front')
+        if (rotation) {
+          namedRotation.current = rotation
+          setView(viewport.current.fitTo(rotation))
+          setViewName(rotationFor(p.viewName) ? p.viewName : 'front')
+        }
+      }
+      return
+    }
+    if (prev && prev.serial === doc.serial) {
+      const d = [list.center[0] - prev.center[0], list.center[1] - prev.center[1], list.center[2] - prev.center[2]]
+      if (Math.hypot(d[0], d[1], d[2]) > 1e-6) {
+        const v = viewport.current.getView()
+        const [r0, r1] = rotationRows(v.rotation)
+        v.pan = [v.pan[0] - (r0[0] * d[0] + r0[1] * d[1] + r0[2] * d[2]), v.pan[1] - (r1[0] * d[0] + r1[1] * d[1] + r1[2] * d[2])]
+        viewport.current.setView(v)
+        setView(v)
+      }
+    }
+  }, [list, doc, rotationFor])
+
+  const onViewChange = useCallback((v: ViewState) => {
+    setView(v)
+    setDirty(true)
+    const named = namedRotation.current
+    if (named && named.some((x, i) => Math.abs(x - v.rotation[i]) > 1e-6)) {
+      namedRotation.current = null
+      setViewName('free')
+    }
+  }, [])
+
+  // Keep the stage's size for the export's shape.
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const f = viewport.current?.frame()
+      if (f && (f.width !== frame.width || f.height !== frame.height)) setFrame(f)
+    }, 400)
+    return () => clearInterval(t)
+  }, [frame])
+
+  /** Reads a molecule file in the worker and shows it. */
+  const openMolecule = useCallback(async (bytes: ArrayBuffer, name: string, source: Source, then: Pending, keep?: Partial<Project>) => {
+    setBusy('file read')
+    setStatus({ text: `Reading ${name}…`, tone: 'info' })
+    try {
+      const { structure: s, text } = await parseInWorker(bytes, name.replace(/\.gz$/i, ''))
+      const mol = describeMolecule(s)
+      serial.current += 1
+      pending.current = then
+      const src: Source = source.kind === 'file' ? { ...source, text } : source
+      setDoc({ serial: serial.current, structure: s, info: mol, source: src })
+      const sample = SAMPLES.find((x) => source.kind === 'sample' && x.id === source.id)
+      setAppearance((a) =>
+        keep?.appearance ?? {
+          ...a,
+          hiddenChains: [],
+          hueOverrides: {},
+          assembly: sample?.assembly && s.assemblies.some((x) => x.id === sample.assembly) ? sample.assembly : '',
+        },
+      )
+      if (keep?.recipe) {
+        setRecipe(keep.recipe)
+        setPreset(keep.preset ?? 'custom')
+        if (keep.preset && keep.preset !== 'custom') setBasePreset(keep.preset)
+      }
+      if (keep?.sheet) setSheet(keep.sheet)
+      if (keep?.export) setExportOptions(keep.export)
+      setDirty(false)
+      const extra = [...s.warnings, ...s.notes].map((m) => ` ${m}`).join('')
+      setStatus({
+        text: `Opened ${s.id || name}: ${s.atomCount.toLocaleString()} atoms in ${mol.chains.length} chain${mol.chains.length === 1 ? '' : 's'}.${extra}`,
+        tone: s.warnings.length ? 'warn' : 'info',
+      })
+    } catch (e) {
+      setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)} The drawing you had is still here.`, tone: 'warn' })
+    } finally {
+      setBusy(null)
+    }
+  }, [])
+
+  /** Runs `go` now, or after asking, when there are unsaved changes. */
+  const guard = useCallback(
+    (what: string, go: () => void) => {
+      if (!dirty || !doc) return go()
+      setDialog({ title: 'Discard your changes?', body: `${what} replaces the drawing of ${doc.structure.id || doc.info.title}, and its changes aren’t saved.`, confirm: 'Discard and open', run: go })
+    },
+    [dirty, doc],
+  )
+
+  const openSample = useCallback(
+    (id: string) => {
+      const sample = SAMPLES.find((s) => s.id === id)
+      if (!sample) return
+      guard(`Opening ${sample.id}`, async () => {
+        try {
+          const res = await fetch(sampleUrl(sample))
+          if (!res.ok) throw new Error(`The sample file didn’t load (${res.status}).`)
+          await openMolecule(await res.arrayBuffer(), sample.file, { kind: 'sample', id: sample.id, name: sample.name }, { viewName: 'front' })
+        } catch (e) {
+          setStatus({ text: e instanceof Error ? e.message : String(e), tone: 'warn' })
+        }
+      })
+    },
+    [guard, openMolecule],
+  )
+
+  const fetchEntry = useCallback((id: string) => downloadEntry(id), [])
+
+  const fetchId = useCallback(
+    (id: string) => {
+      guard(`Fetching ${id}`, async () => {
+        setBusy('download')
+        setStatus({ text: `Downloading ${id} from the RCSB PDB…`, tone: 'info' })
+        try {
+          const bytes = await fetchEntry(id)
+          await openMolecule(bytes, `${id}.cif`, { kind: 'rcsb', id, name: id }, { viewName: 'front' })
+        } catch (e) {
+          setStatus({ text: e instanceof Error ? e.message : String(e), tone: 'warn' })
+        } finally {
+          setBusy(null)
+        }
+      })
+    },
+    [guard, fetchEntry, openMolecule],
+  )
+
+  const openProject = useCallback(
+    async (text: string, name: string) => {
+      let p: Project
+      try {
+        p = parseProject(text)
+      } catch (e) {
+        setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
+        return
+      }
+      let bytes: ArrayBuffer
+      let fileName = p.source.name
+      try {
+        if (p.source.kind === 'file') bytes = new TextEncoder().encode(p.source.text).buffer as ArrayBuffer
+        else if (p.source.kind === 'sample') {
+          const sample = SAMPLES.find((s) => s.id === p.source.id)
+          if (!sample) throw new Error(`This version of the app has no sample ${p.source.id}.`)
+          const res = await fetch(sampleUrl(sample))
+          if (!res.ok) throw new Error(`The sample file didn’t load (${res.status}).`)
+          bytes = await res.arrayBuffer()
+          fileName = sample.file
+        } else {
+          setStatus({ text: `Downloading ${p.source.id} from the RCSB PDB…`, tone: 'info' })
+          bytes = await fetchEntry(p.source.id)
+          fileName = `${p.source.id}.cif`
+        }
+      } catch (e) {
+        setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
+        return
+      }
+      await openMolecule(bytes, fileName, p.source, { viewName: p.viewName, view: p.view }, p)
+      setStatus({ text: `Opened the project ${name}.`, tone: 'info' })
+    },
+    [fetchEntry, openMolecule],
+  )
+
+  const openFile = useCallback(
+    (file: File) => {
+      const isProject = /\.json$/i.test(file.name)
+      guard(`Opening ${file.name}`, async () => {
+        if (isProject) return openProject(await file.text(), file.name)
+        await openMolecule(await file.arrayBuffer(), file.name, { kind: 'file', id: file.name.replace(/\.(pdb|ent|cif|mmcif)(\.gz)?$/i, ''), name: file.name }, { viewName: 'front' })
+      })
+    },
+    [guard, openMolecule, openProject],
+  )
+
+  // The first molecule: the PDB-101 HDAC8 picture's.
+  useEffect(() => {
+    const first = SAMPLES[0]
+    void (async () => {
+      try {
+        const res = await fetch(sampleUrl(first))
+        if (!res.ok) throw new Error(`The sample file didn’t load (${res.status}).`)
+        await openMolecule(await res.arrayBuffer(), first.file, { kind: 'sample', id: first.id, name: first.name }, { viewName: 'front' })
+      } catch (e) {
+        setStatus({ text: e instanceof Error ? e.message : String(e), tone: 'warn' })
+      }
+    })()
+  }, [openMolecule])
+
+  // The latest appearance, so a change can be checked before it is made.
+  const appearanceNow = useRef(appearance)
+  useLayoutEffect(() => {
+    appearanceNow.current = appearance
+  }, [appearance])
+  const updateAppearance = useCallback(
+    (change: (a: Appearance) => Appearance) => {
+      const next = change(appearanceNow.current)
+      if (doc) {
+        const n = countSpheres(doc.structure, doc.info, next)
+        if (n > SPHERE_LIMIT) {
+          setStatus({ text: `That would draw ${n.toLocaleString()} atoms, more than the ${SPHERE_LIMIT.toLocaleString()} this app can hold. Hide some chains or the water first.`, tone: 'warn' })
+          return
+        }
+      }
+      appearanceNow.current = next
+      setAppearance(next)
+      setDirty(true)
+    },
+    [doc],
+  )
+  const updateRecipe = useCallback((change: (r: Recipe) => Recipe) => {
+    setRecipe((r) => change(r))
+    setPreset('custom')
+    setDirty(true)
+  }, [])
+  const choosePreset = useCallback((id: PresetId) => {
+    setRecipe(cloneRecipe(PRESETS[id].recipe))
+    setPreset(id)
+    setBasePreset(id)
+    setDirty(true)
+  }, [])
+  const updateSheet = useCallback((change: (s: SheetOptions) => SheetOptions) => {
+    setSheet((s) => change(s))
+    setDirty(true)
+  }, [])
+  const updateExport = useCallback((change: (o: ExportOptions) => ExportOptions) => {
+    setExportOptions((o) => change(o))
+    setDirty(true)
+  }, [])
+
+  const size = useMemo(() => sheetSize(frame, sheet, exportOptions, recipe), [frame, sheet, exportOptions, recipe])
+  const exportPxPerA = useMemo(() => {
+    if (!list || !axes) return 0
+    if (sheet.layout === 'set') return layoutSet(list.position, list.radius, list.count, axes, size.width, size.pictureHeight, size.unit).scale
+    return view.scale * size.zoom
+  }, [list, axes, sheet.layout, size, view.scale])
+  const scaleText = exportOptions.unit === 'px' ? `${exportPxPerA.toFixed(1)} px/Å` : formatScale(drawingScale(exportPxPerA, exportOptions.dpi))
+  const title = info?.title ?? 'No molecule open'
+  const viewTitle = sheet.layout === 'set' ? 'Drawing set' : VIEW_NAME[viewName]
+
+  /** Asks where to save first (while the click still counts as the user's), then makes the file. */
+  const save = useCallback(async (make: () => Promise<{ blob: Blob; filename: string }>, suggested: string, mime: string, ext: string) => {
+    const picker = (window as unknown as { showSaveFilePicker?: (o: object) => Promise<FileSystemFileHandle> }).showSaveFilePicker
+    let handle: FileSystemFileHandle | null = null
+    if (picker) {
+      try {
+        handle = await picker({ suggestedName: suggested, types: [{ description: ext.toUpperCase(), accept: { [mime]: [`.${ext}`] } }] })
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return null
+        handle = null
+      }
+    }
+    const { blob, filename } = await make()
+    if (handle) {
+      const w = await handle.createWritable()
+      await w.write(blob)
+      await w.close()
+      return handle.name
+    }
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = filename
+    document.body.append(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000)
+    return filename
+  }, [])
+
+  const baseName = `${structure?.id || 'molecule'} ${sheet.layout === 'set' ? 'drawing set' : VIEW_NAME[viewName].toLowerCase()}`
+
+  const doExport = useCallback(async () => {
+    const r = viewport.current?.renderer()
+    if (!r || !list || !axes || !doc || size.problem || exporting !== null) return
+    setStatus(null)
+    const o = exportOptions
+    // The local date, as the drawing's date: toISOString would give tomorrow's in the evening west of Greenwich.
+    const now = new Date()
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    try {
+      setExporting(0)
+      const savedAs = await save(
+        () =>
+          exportSheet({
+            renderer: r,
+            list,
+            axes,
+            recipe,
+            view: viewport.current!.getView(),
+            frame: viewport.current!.frame(),
+            sheet,
+            options: o,
+            legend,
+            title: [
+              ['Molecule', doc.info.title],
+              ['PDB ID', doc.structure.id || '–'],
+              ['View', viewTitle],
+              ['Scale', scaleText],
+              ['Drawn', date],
+              ['Molecule Studio', `After D. S. Goodsell`],
+            ],
+            name: baseName,
+            onProgress: (s) => setExporting(s),
+          }),
+        `${baseName}.${o.format}`,
+        o.format === 'png' ? 'image/png' : 'image/svg+xml',
+        o.format,
+      )
+      if (savedAs) setStatus({ text: `Exported ${savedAs}: ${size.width.toLocaleString()} × ${size.height.toLocaleString()} px${o.unit === 'px' ? '' : ` at ${o.dpi} dpi`}.`, tone: 'info' })
+    } catch (e) {
+      setStatus({ text: `The export didn’t finish. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
+    } finally {
+      setExporting(null)
+      viewport.current?.redraw()
+    }
+  }, [list, axes, doc, size, exporting, exportOptions, save, recipe, sheet, legend, viewTitle, scaleText, baseName])
+
+  const saveProject = useCallback(async () => {
+    if (!doc || !viewport.current) return
+    const p: Project = { source: doc.source, appearance, preset, recipe, view: viewport.current.getView(), viewName, sheet, export: exportOptions }
+    const text = serializeProject(p, VERSION)
+    try {
+      const name = await save(async () => ({ blob: new Blob([text], { type: 'application/json' }), filename: `${doc.structure.id || 'molecule'}.molecule.json` }), `${doc.structure.id || 'molecule'}.molecule.json`, 'application/json', 'json')
+      if (name) {
+        setDirty(false)
+        setStatus({ text: `Saved the project as ${name}.`, tone: 'info' })
+      }
+    } catch (e) {
+      setStatus({ text: `The project wasn’t saved. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
+    }
+  }, [doc, appearance, preset, recipe, viewName, sheet, exportOptions, save])
+
+  // Shortcuts.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (dialog) return
+      const t = e.target as HTMLElement
+      const typing = t.closest('input, select, textarea') !== null
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && !e.altKey) {
+        const k = e.key.toLowerCase()
+        if (k === 'o') {
+          e.preventDefault()
+          fileInput.current?.click()
+        } else if (k === 's') {
+          e.preventDefault()
+          void saveProject()
+        } else if (k === 'e') {
+          e.preventDefault()
+          void doExport()
+        }
+        return
+      }
+      if (typing || e.altKey) return
+      const v = viewport.current
+      const step = (10 * Math.PI) / 180
+      switch (e.key) {
+        case '?':
+          setDialog('help')
+          break
+        case '1':
+          showView('front')
+          break
+        case '2':
+          showView('side')
+          break
+        case '3':
+          showView('top')
+          break
+        case '4':
+          showView('axo')
+          break
+        case '5':
+          if (hasLigand) showView('ligand')
+          break
+        case 's':
+        case 'S':
+          updateSheet((s) => ({ ...s, layout: s.layout === 'set' ? 'single' : 'set' }))
+          break
+        case 'f':
+        case 'F':
+          if (v && sheet.layout === 'single') setView(v.fitTo(v.getView().rotation))
+          break
+        case 'd':
+        case 'D':
+          updateSheet((s) => ({ ...s, dimensions: !s.dimensions }))
+          break
+        case 'b':
+        case 'B':
+          updateSheet((s) => ({ ...s, scaleBar: !s.scaleBar }))
+          break
+        case 'l':
+        case 'L':
+          updateSheet((s) => ({ ...s, legend: !s.legend }))
+          break
+        case 't':
+        case 'T':
+          updateSheet((s) => ({ ...s, titleBlock: !s.titleBlock }))
+          break
+        case 'ArrowLeft':
+        case 'ArrowRight':
+        case 'ArrowUp':
+        case 'ArrowDown': {
+          if (!v || sheet.layout === 'set') return
+          if (t.closest('[role="tablist"]')) return
+          e.preventDefault()
+          const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+          const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+          if (e.shiftKey) v.nudge('move', dx * 24, dy * 24)
+          else v.nudge('turn', dx * step, dy * step)
+          break
+        }
+        case '+':
+        case '=':
+          if (v && sheet.layout === 'single') v.nudge('zoom', Math.log(1.2), 0)
+          break
+        case '-':
+        case '_':
+          if (v && sheet.layout === 'single') v.nudge('zoom', -Math.log(1.2), 0)
+          break
+        default:
+          return
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [dialog, saveProject, doExport, showView, hasLigand, updateSheet, sheet.layout])
+
+  // Warn before leaving with unsaved changes.
+  useEffect(() => {
+    if (!dirty) return
+    const onLeave = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+    }
+    window.addEventListener('beforeunload', onLeave)
+    return () => window.removeEventListener('beforeunload', onLeave)
+  }, [dirty])
+
+  const describe = useCallback((sphere: number) => (doc && list ? describeSphere(doc.structure, doc.info, list, sphere, copies) : null), [doc, list, copies])
+  const onEngineError = useCallback((message: string) => setStatus({ text: message, tone: 'warn' }), [])
+
+  const viewOptions = (['front', 'side', 'top', 'axo', 'ligand'] as const).map((name) => ({
+    value: name,
+    label: name === 'axo' ? 'Axo' : name === 'ligand' ? 'Ligand' : VIEW_NAME[name].replace('Right side', 'Side'),
+    tip:
+      name === 'front'
+        ? 'Look along the molecule’s thinnest axis, its longest across: its widest face.'
+        : name === 'side'
+          ? 'The front view turned 90° about the vertical: seen from the right.'
+          : name === 'top'
+            ? 'The front view turned 90° about the horizontal: seen from above.'
+            : name === 'axo'
+              ? 'An isometric corner view, showing front, side and top at once.'
+              : 'Turn the molecule so its ligands face you, as in pictures of a drug in its binding site.',
+    keyHint: VIEW_NUMBER[name],
+    disabled: name === 'ligand' && !hasLigand,
+    disabledTip: 'No ligand is shown, so there is nothing to face.',
+  }))
+
+  return (
+    <div
+      className="sheet"
+      ref={sheetEl}
+      data-busy={busy ?? (exporting !== null ? 'export' : undefined)}
+      data-dragging={dragging || undefined}
+      onDragOver={(e) => {
+        if ([...e.dataTransfer.types].includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragging(false)
+        const f = e.dataTransfer.files[0]
+        if (f) openFile(f)
+      }}
+    >
+      <TooltipLayer />
+      <ZoneStrips sheet={sheetEl} />
+      <div className="frame">
+        <header className="tb-head">
+          <div className="brand">
+            <Logo />
+            <div>
+              <b>Molecule Studio</b>
+              <span className="tagline">Molecules as technical drawings</span>
+            </div>
+          </div>
+          <div className="sheet-id">
+            <span className="label">Sheet</span>
+            <span className="num">
+              {structure?.id || '–'}
+              {dirty && <span className="dirty" role="img" aria-label="Unsaved changes" data-tip="Unsaved changes. Save the project to keep them (⌘S)." />}
+            </span>
+            <span className="title" data-tip={title}>
+              {title}
+            </span>
+          </div>
+          <div className="actions">
+            <span className={`status${status?.tone === 'warn' ? ' warn' : ''}`} role="status" aria-live="polite">
+              {status?.text}
+            </span>
+            <Button tip="Open a PDB or mmCIF file, or a saved project." keyHint="⌘O" onClick={() => fileInput.current?.click()}>
+              Open…
+            </Button>
+            <Button tip="Save the molecule and every setting as a project file." keyHint="⌘S" disabled={!doc} disabledTip="Open a molecule first." onClick={() => void saveProject()}>
+              Save
+            </Button>
+            <Button primary tip={`Export the drawing as ${exportOptions.format.toUpperCase()} at ${size.width.toLocaleString()} × ${size.height.toLocaleString()} px. Change the size in the Sheet tab.`} keyHint="⌘E" disabled={!doc || !!size.problem || exporting !== null} disabledTip={!doc ? 'Open a molecule first.' : (size.problem ?? 'Exporting…')} onClick={() => void doExport()}>
+              Export
+            </Button>
+            <Button tip="Shortcuts and help." keyHint="?" label="Help" onClick={() => setDialog('help')}>
+              ?
+            </Button>
+          </div>
+        </header>
+        <div className="body">
+          <section className="drawing" aria-label="Drawing">
+            <Viewport
+              ref={viewport}
+              list={list}
+              geometryKey={geometryKey}
+              recipe={recipe}
+              axes={axes}
+              sheet={sheet}
+              legend={legend}
+              describe={describe}
+              onViewChange={onViewChange}
+              onOpenView={(v) => showView(v)}
+              onEngineError={onEngineError}
+            >
+              {!doc && busy && <div className="note mono">{status?.text}</div>}
+              {dragging && <div className="drop">Drop a PDB, mmCIF or project file to open it</div>}
+            </Viewport>
+            <div className="model-tb">
+              <div data-tip="The view’s number and name, as on a drawing sheet.">
+                <span className="model-k">{sheet.layout === 'set' ? '1–4' : VIEW_NUMBER[viewName]}</span>
+                <span>{viewTitle}</span>
+              </div>
+              <div className="model-size" data-tip="Length, width and depth of what is drawn, along the molecule’s own axes.">
+                {size3 ? `${size3.map((v) => v.toFixed(0)).join(' × ')} Å` : '–'}
+              </div>
+              <div className="model-controls">
+                <Seg label="Views" options={viewOptions} value={sheet.layout === 'set' ? null : viewName} onChange={(v) => showView(v)} />
+                <Seg
+                  label="Layout"
+                  options={[{ value: 'set', label: 'Set', tip: 'Top, front, side and axonometric views on one sheet.', keyHint: 'S' }]}
+                  value={sheet.layout === 'set' ? 'set' : null}
+                  onChange={() => updateSheet((s) => ({ ...s, layout: s.layout === 'set' ? 'single' : 'set' }))}
+                />
+                <Button
+                  tip="Fit the molecule in the frame."
+                  keyHint="F"
+                  disabled={!doc || sheet.layout === 'set'}
+                  disabledTip={!doc ? 'Open a molecule first.' : 'The drawing set is always fitted.'}
+                  onClick={() => {
+                    const v = viewport.current
+                    if (v) setView(v.fitTo(v.getView().rotation))
+                  }}
+                >
+                  Fit
+                </Button>
+              </div>
+            </div>
+          </section>
+          <aside className="panel" aria-label="Controls">
+            <div className="tabs" role="tablist" aria-label="Panels">
+              {(['molecule', 'look', 'sheet'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  id={`tab-${t}`}
+                  aria-controls={`panel-${t}`}
+                  aria-selected={tab === t}
+                  tabIndex={tab === t ? 0 : -1}
+                  className="btn"
+                  data-tip={t === 'molecule' ? 'The molecule, its parts and colours.' : t === 'look' ? 'The drawing style: lines, shadows and colour.' : 'The views, the marks on the drawing, and export.'}
+                  onClick={() => setTab(t)}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+                    const order: Tab[] = ['molecule', 'look', 'sheet']
+                    const next = order[(order.indexOf(t) + (e.key === 'ArrowRight' ? 1 : 2)) % 3]
+                    setTab(next)
+                    document.getElementById(`tab-${next}`)?.focus()
+                  }}
+                >
+                  {t === 'molecule' ? 'Molecule' : t === 'look' ? 'Look' : 'Sheet'}
+                </button>
+              ))}
+            </div>
+            <div className="panel-body" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+              {tab === 'molecule' && (
+                <MoleculePanel
+                  structure={structure}
+                  info={info}
+                  appearance={appearance}
+                  update={updateAppearance}
+                  sourceId={doc?.source.kind === 'sample' ? doc.source.id : ''}
+                  onSample={openSample}
+                  onFetch={fetchId}
+                  onOpenFile={() => fileInput.current?.click()}
+                />
+              )}
+              {tab === 'look' && <LookPanel recipe={recipe} preset={preset} basePreset={basePreset} onPreset={choosePreset} update={updateRecipe} appearance={appearance} updateAppearance={updateAppearance} />}
+              {tab === 'sheet' && (
+                <SheetPanel
+                  sheet={sheet}
+                  updateSheet={updateSheet}
+                  options={exportOptions}
+                  updateOptions={updateExport}
+                  size={size}
+                  exporting={exporting}
+                  canExport={!!doc}
+                  onExport={() => void doExport()}
+                  onSaveProject={() => void saveProject()}
+                  scaleText={scaleText}
+                />
+              )}
+            </div>
+            <dl className="tblock">
+              <div>
+                <dt>PDB ID</dt>
+                <dd>
+                  {structure?.id && doc?.source.kind !== 'file' ? (
+                    <a href={`https://www.rcsb.org/structure/${structure.id}`} target="_blank" rel="noreferrer" data-tip="Open this entry at rcsb.org.">
+                      {structure.id}
+                    </a>
+                  ) : (
+                    structure?.id || '–'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt>Atoms</dt>
+                <dd className="mono">{structure && list ? `${structure.atomCount.toLocaleString()} in the file · ${list.count.toLocaleString()} drawn` : '–'}</dd>
+              </div>
+              <div>
+                <dt>Screen</dt>
+                <dd className="mono">{doc ? `${view.scale.toFixed(1)} px/Å` : '–'}</dd>
+              </div>
+              <div>
+                <dt>Style</dt>
+                <dd>After D. S. Goodsell’s Illustrate</dd>
+              </div>
+            </dl>
+          </aside>
+        </div>
+      </div>
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        accept=".pdb,.ent,.cif,.mmcif,.gz,.json"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) openFile(f)
+        }}
+      />
+      {dialog === 'help' && <HelpDialog version={VERSION} onClose={() => setDialog(null)} onQuickStart={() => setDialog('quick')} />}
+      {dialog === 'quick' && (
+        <QuickStart
+          onClose={() => {
+            localStorage.setItem(QUICK_START_KEY, '1')
+            setDialog(null)
+          }}
+        />
+      )}
+      {dialog && typeof dialog === 'object' && (
+        <ConfirmDialog
+          title={dialog.title}
+          body={dialog.body}
+          confirm={dialog.confirm}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            const run = dialog.run
+            setDialog(null)
+            setDirty(false)
+            run()
+          }}
+        />
+      )}
+    </div>
+  )
+}

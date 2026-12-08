@@ -1,0 +1,184 @@
+// What the panels show about a molecule, worked out once per file: its parts (molecules and chains), the legend,
+// the text shown on hover, and its size along its own axes. Plain TypeScript, so it can be tested.
+import { groupHue, hsvToRgb, type Appearance, type DrawList } from '../molecule/appearance'
+import { tidyName } from '../molecule/pdb'
+import { KIND, type Structure } from '../molecule/structure'
+
+export interface ChainInfo {
+  index: number
+  id: string
+  entity: number
+  /** Protein or nucleic acid atoms: a chain without them is only ligands, ions or water. */
+  polymer: number
+  atoms: number
+  /** Atoms per kind (protein, nucleic acid, ligand, ion, water). */
+  kinds: number[]
+  /** Hydrogen atoms per kind. */
+  hydrogens: number[]
+}
+
+export interface MoleculeInfo {
+  title: string
+  chains: ChainInfo[]
+  /** Molecules (entities) with polymer chains, in file order, with their chains. */
+  entities: { index: number; name: string; chains: ChainInfo[] }[]
+  ligands: string[]
+  ions: string[]
+  water: number
+  hydrogens: number
+  /** Atoms per kind. */
+  kinds: number[]
+}
+
+export function describeMolecule(s: Structure): MoleculeInfo {
+  const chains: ChainInfo[] = s.chains.map((c, index) => ({ index, id: c.id, entity: c.entity, polymer: 0, atoms: 0, kinds: [0, 0, 0, 0, 0], hydrogens: [0, 0, 0, 0, 0] }))
+  const kinds = [0, 0, 0, 0, 0]
+  const ligands = new Set<string>()
+  const ions = new Set<string>()
+  let hydrogens = 0
+  const hIndex = new Set(s.elements.flatMap((e, i) => (e === 'H' || e === 'D' ? [i] : [])))
+  for (let i = 0; i < s.atomCount; i++) {
+    const c = chains[s.chain[i]]
+    const k = s.kind[i]
+    c.atoms++
+    c.kinds[k]++
+    kinds[k]++
+    if (k === KIND.protein || k === KIND.nucleic) c.polymer++
+    else if (k === KIND.ligand) ligands.add(s.resNames[s.resName[i]])
+    // Ions by element symbol (Zn, Ca), not residue code: "CA" would read as an alpha carbon.
+    else if (k === KIND.ion) ions.add(s.elements[s.element[i]])
+    if (hIndex.has(s.element[i])) {
+      hydrogens++
+      c.hydrogens[k]++
+    }
+  }
+  const entities: MoleculeInfo['entities'] = []
+  for (const c of chains) {
+    if (!c.polymer) continue
+    let e = entities.find((x) => x.index === c.entity)
+    if (!e) {
+      e = { index: c.entity, name: tidyName(s.entities[c.entity]?.name || `Chain ${c.id}`), chains: [] }
+      entities.push(e)
+    }
+    e.chains.push(c)
+  }
+  const title = tidyName(s.title) || entities.map((e) => e.name).join(', ') || s.id
+  return { title, chains, entities, ligands: [...ligands].sort(), ions: [...ions].sort(), water: kinds[KIND.water], hydrogens, kinds }
+}
+
+const hex = (rgb: [number, number, number]) => '#' + rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
+
+/** The colour a molecule or chain is drawn in (its non-carbon atoms), as #rrggbb. */
+export function partColor(s: Structure, a: Appearance, chainIndex: number): string {
+  return hex(hsvToRgb(groupHue(s, a, chainIndex), a.saturation, 1))
+}
+
+export function hueColor(hue: number, saturation: number): string {
+  return hex(hsvToRgb(hue, saturation, 1))
+}
+
+const ELEMENT_LEGEND: [string, string, string][] = [
+  ['C', 'Carbon', '#ebebe6'],
+  ['N', 'Nitrogen', '#809eff'],
+  ['O', 'Oxygen', '#ff7373'],
+  ['S', 'Sulfur', '#ffdb59'],
+  ['P', 'Phosphorus', '#ff9e4d'],
+]
+
+/** The legend: what each colour in the picture is, for what is shown. */
+export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance): LegendRow[] {
+  const rows: LegendRow[] = []
+  const shown = (c: ChainInfo) => !a.hiddenChains.includes(c.id)
+  if (a.colorBy === 'element') {
+    const present = new Set(s.elements)
+    for (const [sym, name, color] of ELEMENT_LEGEND) if (present.has(sym)) rows.push({ name, colors: [color] })
+    return rows
+  }
+  if (a.colorBy === 'single') {
+    if (info.entities.some((e) => e.chains.some(shown))) rows.push({ name: info.entities.length > 1 ? 'Protein and nucleic acid' : info.entities[0].name, colors: [hueColor(a.singleHue, a.saturation)] })
+  } else if (a.colorBy === 'chain') {
+    // One row per molecule, with a swatch for each of its chains, so a complex of 21 chains keeps a short legend.
+    for (const e of info.entities) {
+      const visible = e.chains.filter(shown)
+      if (!visible.length) continue
+      const ids = visible.map((c) => c.id)
+      rows.push({ name: `${e.name}, chain${ids.length > 1 ? 's' : ''} ${chainList(ids)}`, colors: visible.map((c) => partColor(s, a, c.index)) })
+    }
+  } else {
+    for (const e of info.entities) {
+      const visible = e.chains.filter(shown)
+      if (visible.length) rows.push({ name: e.name, colors: [partColor(s, a, visible[0].index)] })
+    }
+  }
+  if (a.showLigands && info.ligands.length) rows.push({ name: `Ligand${info.ligands.length > 1 ? 's' : ''} ${listNames(info.ligands)}`, colors: [hueColor(a.ligandHue, a.saturation)] })
+  if (a.showIons && info.ions.length) rows.push({ name: `Ion${info.ions.length > 1 ? 's' : ''} ${listNames(info.ions)}`, colors: [hueColor(a.ionHue, 0.85)] })
+  if (a.showWater && info.water) rows.push({ name: 'Water', colors: ['#b8cce6'] })
+  return rows
+}
+
+export interface LegendRow {
+  name: string
+  /** One swatch, or one per chain when chains have their own colours. */
+  colors: string[]
+}
+
+/** "A–N" for a run of single-letter chains in order, else "A, C, F". */
+export function chainList(ids: string[]): string {
+  const run = ids.length > 2 && ids.every((id, i) => id.length === 1 && (i === 0 || id.charCodeAt(0) === ids[i - 1].charCodeAt(0) + 1))
+  return run ? `${ids[0]}–${ids[ids.length - 1]}` : ids.join(', ')
+}
+
+function listNames(names: string[]) {
+  return names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')
+}
+
+/** What the pointer is over: residue, atom, chain and molecule. */
+export function describeSphere(s: Structure, info: MoleculeInfo, list: DrawList, sphere: number, copies: number): string | null {
+  if (sphere < 0 || sphere >= list.count) return null
+  const i = list.atom[sphere]
+  const chain = s.chains[s.chain[i]]
+  const res = s.resNames[s.resName[i]]
+  const atom = s.atomNames[s.atomName[i]]
+  const kind = s.kind[i]
+  const entity = info.entities.find((e) => e.index === chain.entity)
+  const what = kind === KIND.ligand ? 'ligand' : kind === KIND.ion ? 'ion' : kind === KIND.water ? 'water' : entity?.name ?? ''
+  const copy = copies > 1 ? ` · copy ${list.copy[sphere] + 1} of ${copies}` : ''
+  return `${res} ${s.resSeq[i]} ${atom} · chain ${chain.id.trim() || '–'} · ${what}${copy}`
+}
+
+/** Length, width and depth of what is drawn, along its own axes (longest first), spheres included, in Å. */
+export function extents(list: DrawList, axes: number[][]): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0]
+  for (let k = 0; k < 3; k++) {
+    const [ax, ay, az] = axes[k]
+    let lo = Infinity
+    let hi = -Infinity
+    for (let i = 0; i < list.count; i++) {
+      const d = ax * list.position[i * 3] + ay * list.position[i * 3 + 1] + az * list.position[i * 3 + 2]
+      if (d - list.radius[i] < lo) lo = d - list.radius[i]
+      if (d + list.radius[i] > hi) hi = d + list.radius[i]
+    }
+    out[k] = list.count ? hi - lo : 0
+  }
+  return out
+}
+
+/** How many spheres a set of choices would draw, so a huge assembly can be refused before memory runs out. */
+export function countSpheres(s: Structure, info: MoleculeInfo, a: Appearance): number {
+  const asm = a.assembly ? s.assemblies.find((x) => x.id === a.assembly) : undefined
+  const copies = new Map<string, number>()
+  if (asm) for (const g of asm.groups) for (const c of g.chains) copies.set(c, (copies.get(c) ?? 0) + g.operators.length)
+  const shown = [true, true, a.showLigands, a.showIons, a.showWater]
+  let total = 0
+  for (const c of info.chains) {
+    if (a.hiddenChains.includes(c.id)) continue
+    const atoms = c.kinds.reduce((sum, n, k) => sum + (shown[k] ? n - (a.showHydrogen ? 0 : c.hydrogens[k]) : 0), 0)
+    total += atoms * (asm ? (copies.get(c.id) ?? 0) : 1)
+  }
+  return total
+}
+
+/** Copies a biological assembly makes of its largest group, for the assembly menu. */
+export function assemblyCopies(asm: Structure['assemblies'][number]): number {
+  return asm.groups.reduce((m, g) => Math.max(m, g.operators.length), 0)
+}
