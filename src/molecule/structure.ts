@@ -41,6 +41,13 @@ export interface Structure {
   resName: Uint16Array
   resNames: string[]
   resSeq: Int32Array
+  /** Insertion code per atom as a character code (the A of residue 100A), 0 for none. */
+  insCode: Uint8Array
+  /**
+   * Residue per atom, counted through the file: a new one whenever the chain, number, insertion code or name
+   * changes. Residues 100, 100A and 100B are three; lines between residues use this.
+   */
+  residue: Int32Array
   chain: Uint16Array
   chains: Chain[]
   entities: Entity[]
@@ -65,6 +72,7 @@ export class StructureBuilder {
   atomName = new Uint16Array(this.cap)
   resName = new Uint16Array(this.cap)
   resSeq = new Int32Array(this.cap)
+  insCode = new Uint8Array(this.cap)
   chain = new Uint16Array(this.cap)
   isHet = new Uint8Array(this.cap)
   readonly elements = new Table()
@@ -72,7 +80,7 @@ export class StructureBuilder {
   readonly resNames = new Table()
   readonly chainIds = new Table()
 
-  add(x: number, y: number, z: number, element: string, atomName: string, resName: string, resSeq: number, chainId: string, het: boolean) {
+  add(x: number, y: number, z: number, element: string, atomName: string, resName: string, resSeq: number, chainId: string, het: boolean, insCode = '') {
     if (this.count === this.cap) this.grow()
     const i = this.count++
     this.x[i] = x
@@ -82,6 +90,7 @@ export class StructureBuilder {
     this.atomName[i] = Math.min(65535, this.atomNames.index(atomName))
     this.resName[i] = Math.min(65535, this.resNames.index(resName))
     this.resSeq[i] = resSeq
+    this.insCode[i] = insCode.trim() ? insCode.trim().charCodeAt(0) & 255 : 0
     this.chain[i] = Math.min(65535, this.chainIds.index(chainId))
     this.isHet[i] = het ? 1 : 0
   }
@@ -100,6 +109,7 @@ export class StructureBuilder {
     this.atomName = g(this.atomName)
     this.resName = g(this.resName)
     this.resSeq = g(this.resSeq)
+    this.insCode = g(this.insCode)
     this.chain = g(this.chain)
     this.isHet = g(this.isHet)
   }
@@ -123,6 +133,11 @@ export class StructureBuilder {
     for (let i = 0; i < n; i++) {
       const res = resNames[this.resName[i]]
       kind[i] = classify(res, elements[this.element[i]], this.isHet[i] === 1 && !meta.polymerHet.has(res))
+    }
+    const residue = new Int32Array(n)
+    for (let i = 1; i < n; i++) {
+      const same = this.chain[i] === this.chain[i - 1] && this.resSeq[i] === this.resSeq[i - 1] && this.insCode[i] === this.insCode[i - 1] && this.resName[i] === this.resName[i - 1]
+      residue[i] = residue[i - 1] + (same ? 0 : 1)
     }
     const entities = meta.entities.slice()
     const chains: Chain[] = this.chainIds.values.map((id) => {
@@ -149,6 +164,8 @@ export class StructureBuilder {
       resName: this.resName.slice(0, n),
       resNames,
       resSeq: this.resSeq.slice(0, n),
+      insCode: this.insCode.slice(0, n),
+      residue,
       chain: this.chain.slice(0, n),
       chains,
       entities,
@@ -192,4 +209,24 @@ export function classify(resName: string, element: string, het: boolean): Kind {
   const el = element.toUpperCase()
   if (resName === el || resName === el + '2' || resName === el + '3') return KIND.ion
   return KIND.ligand
+}
+
+/**
+ * Keeps one alternate location of each residue: the first letter the file gives it. Most files give A and B for the
+ * same atoms; where a position holds two residues (a SER in A, a THR in B), this keeps the first whole rather than
+ * a mix of the two.
+ */
+export class AltFilter {
+  private first = new Map<string, string>()
+  keep(residueKey: string, alt: string): boolean {
+    if (!alt) return true
+    const f = this.first.get(residueKey)
+    if (f === undefined) this.first.set(residueKey, alt)
+    return f === undefined || f === alt
+  }
+  /** The note for the file, if it had alternate positions. */
+  note(): string | null {
+    const n = this.first.size
+    return n ? `${n.toLocaleString('en-US')} residue${n === 1 ? ' has' : 's have'} alternate positions; the first of each is drawn.` : null
+  }
 }

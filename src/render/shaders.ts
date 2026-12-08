@@ -121,6 +121,9 @@ uniform vec2 uFog;         // front, back
 uniform vec2 uZRange;      // zMax, spread
 uniform vec3 uBackground;
 uniform float uBackgroundAlpha;
+// 0 the picture; for designers' layers, which stack back into the picture with plain (normal) blending:
+// 1 flat colour, 2 shadow (black, alpha = how much it darkens), 3 depth fade (fog colour), 4 lines (ink).
+uniform int uPass;
 out vec4 outColor;
 
 const float FAR = -1.0e7;
@@ -240,12 +243,20 @@ void main() {
     // The boundary lies half way to the other chain's nearest pixel.
     op = max(op, clamp(uChain - (best - 0.5) + 0.5, 0.0, 1.0));
   }
-  if (covered) {
+  if (uPass == 4) {
+    outColor = vec4(uInk * op, op);
+  } else if (covered) {
     vec3 base = texelFetch(tColor, cell(indexOf(d0)), 0).rgb;
     float shade = uShadowOn ? texelFetch(tShade, p, 0).r : 1.0;
     float pfh = clamp(uFog.x - (uZRange.x - d0.x) / max(uZRange.y, 1e-3) * (uFog.x - uFog.y), 0.0, 1.0);
     vec3 c = pfh * shade * base + (1.0 - pfh) * uFogColor;
-    outColor = vec4(mix(c, uInk, op), 1.0);
+    // Premultiplied. Colour, then black at 1 - shade, then fog at 1 - pfh, then ink at op gives c, then the picture.
+    if (uPass == 1) outColor = vec4(base, 1.0);
+    else if (uPass == 2) outColor = vec4(0.0, 0.0, 0.0, 1.0 - shade);
+    else if (uPass == 3) outColor = vec4(uFogColor * (1.0 - pfh), 1.0 - pfh);
+    else outColor = vec4(mix(c, uInk, op), 1.0);
+  } else if (uPass > 0) {
+    outColor = vec4(0.0);
   } else {
     // Premultiplied: ink with alpha op over a background of alpha uBackgroundAlpha.
     float a = op + (1.0 - op) * uBackgroundAlpha;

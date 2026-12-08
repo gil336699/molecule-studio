@@ -138,14 +138,6 @@ button, input, select { font: inherit; color: inherit; }
 .stage canvas:active { cursor: grabbing; }
 .stage canvas:focus-visible { outline-offset: -3px; }
 .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.marks text { font-family: var(--mono); font-size: var(--step-note); fill: var(--mat-ink); }
-.marks .dim-text { font-size: 12px; fill: var(--mat-red); }
-.marks .dim-line { stroke: var(--mat-red); stroke-width: 1px; }
-.marks .dim-tick { stroke: var(--mat-red); stroke-width: 1.5px; }
-.marks .dim-ext { stroke: var(--mat-red); stroke-width: 0.75px; }
-.marks .bar-solid { fill: var(--mat-ink); stroke: var(--mat-ink); stroke-width: 1px; }
-.marks .bar-open { fill: var(--mat); stroke: var(--mat-ink); stroke-width: 1px; }
-.marks .view-title { font-size: 12px; }
 .stage .hint { position: absolute; right: var(--space-xs); top: var(--space-2xs); font: var(--step--1) var(--mono); color: var(--mat-ink-2); pointer-events: none; }
 .stage .note {
   position: absolute; left: 50%; top: 50%; translate: -50% -50%; max-width: 34rem; text-align: center;
@@ -285,11 +277,6 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .stage .set-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .marks { transition: opacity var(--ease); }
 .marks[data-hide] { opacity: 0; transition: none; }
-.marks .cell-rule { stroke: #d6d6d6; stroke-width: 1px; }
-.marks .view-title circle { fill: var(--mat); stroke: var(--mat-ink); stroke-width: 1px; }
-.marks .view-title .vt-n { font-size: 11px; fill: var(--mat-red); }
-.marks .view-title .vt-name { font: 600 12px var(--sans); fill: var(--mat-ink); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1.5px; }
-.legend.top-right { left: auto; bottom: auto; right: var(--space-s); top: var(--space-s); }
 .stage .drop {
   position: absolute; inset: var(--space-s); display: grid; place-items: center; pointer-events: none;
   border: var(--rule-heavy) dashed var(--mat-red); color: var(--mat-red); font: var(--step-ui) var(--mono); background: rgba(255, 255, 255, 0.85);
@@ -331,3 +318,12 @@ input.color { width: 44px; height: var(--target); border: var(--rule) solid var(
   .legend { max-width: calc(100% - 2rem); }
   .long { display: none; }
 }
+
+/* The export's frame on the stage: a veil over what isn't exported, crop marks at the corners, and its size. */
+.frame-marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; transition: opacity var(--ease); }
+.frame-marks[data-hide] { opacity: 0; transition: none; }
+.frame-marks .veil { fill: rgba(255, 255, 255, 0.72); }
+.frame-marks .edge { fill: none; stroke: var(--mat-ink-2); stroke-width: 0.75px; stroke-dasharray: 2 3; }
+.frame-marks .crop line { stroke: var(--mat-ink); stroke-width: 1px; }
+.frame-marks .frame-label { font: 10px var(--mono); fill: var(--mat-ink-2); letter-spacing: 0.02em; }
+.summary { margin: 6px 0 0; font-size: var(--step--1); color: var(--ink-2); overflow-wrap: anywhere; }

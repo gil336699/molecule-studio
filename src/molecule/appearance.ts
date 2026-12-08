@@ -233,7 +233,7 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array): D
         subunits.push([ci, c])
       }
       subunit[j] = sid
-      residue[j] = s.resSeq[i]
+      residue[j] = s.residue[i]
       atom[j] = i
       copy[j] = c
       j++

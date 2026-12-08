@@ -47,7 +47,8 @@ export function layoutSet(
       y: Math.floor(k / 2) * h,
       w,
       h,
-      picture: h - titleBand,
+      // At least a pixel, so a frame too small for the set draws nothing rather than failing.
+      picture: Math.max(1, h - titleBand),
       rotation,
       pan: [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2] as [number, number],
       box,

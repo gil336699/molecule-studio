@@ -16,6 +16,25 @@ export interface ViewState {
 
 export type Quality = 'draft' | 'final'
 
+/** A picture: straight (not premultiplied) RGBA, top row first. */
+export interface Picture {
+  width: number
+  height: number
+  data: Uint8ClampedArray
+}
+
+export interface ImageOptions {
+  width: number
+  height: number
+  /** Pixels per ångström. */
+  scale: number
+  transparent: boolean
+  /** The view and look to draw; the screen's own are kept for after. */
+  view?: ViewState
+  recipe?: Recipe
+  onProgress?: (done: number) => void
+}
+
 const INFO_WIDTH = 2048
 
 /** Pixels the engine draws per CSS pixel: at least 2, so every line is supersampled as in the reference. */
@@ -106,6 +125,7 @@ export class MoleculeRenderer {
       uZRange: { value: new THREE.Vector2(0, 1) },
       uBackground: { value: new THREE.Vector3(1, 1, 1) },
       uBackgroundAlpha: { value: 1 },
+      uPass: { value: 0 },
     })
     this.seedMaterial = fs(SEED_FRAGMENT, { tData: { value: null } })
     this.jumpMaterial = fs(JUMP_FRAGMENT, { tSeed: { value: null }, uJump: { value: 1 } })
@@ -123,7 +143,22 @@ export class MoleculeRenderer {
     return this.renderer.capabilities.maxTextureSize
   }
 
+  /**
+   * While a picture is being made, tile by tile, changes from the screen wait here and are applied when it is done,
+   * so every tile shows the same molecule, look and view. Pictures are made one at a time, in turn.
+   */
+  private busy = false
+  private waiting: { list?: DrawList; colors?: Uint8Array; recipe?: Recipe; view?: ViewState; size?: [number, number, number]; draw?: boolean } = {}
+  private queue: Promise<unknown> = Promise.resolve()
+  /** Called after a picture is done if the screen asked for a drawing meanwhile. */
+  onIdle: (() => void) | null = null
+
   setDrawList(list: DrawList) {
+    if (this.busy) {
+      this.waiting.list = list
+      this.waiting.colors = undefined
+      return
+    }
     this.list = list
     if (this.mesh) {
       this.group.remove(this.mesh)
@@ -162,17 +197,24 @@ export class MoleculeRenderer {
 
   /** Recolours without rebuilding the spheres (same atoms, same order). */
   setColors(color: Uint8Array) {
+    if (this.busy) {
+      this.waiting.colors = color
+      return
+    }
     if (!this.colorTex || !this.list) return
     ;(this.colorTex.image.data as Uint8Array).set(color)
     this.colorTex.needsUpdate = true
   }
 
   setRecipe(r: Recipe) {
-    this.recipe = r
+    if (this.busy) this.waiting.recipe = r
+    else this.recipe = r
   }
 
   setView(v: ViewState) {
-    this.view = { rotation: [...v.rotation], pan: [...v.pan], scale: v.scale }
+    const copy: ViewState = { rotation: [...v.rotation], pan: [...v.pan], scale: v.scale }
+    if (this.busy) this.waiting.view = copy
+    else this.view = copy
   }
 
   getView(): ViewState {
@@ -181,6 +223,10 @@ export class MoleculeRenderer {
 
   /** Size of the canvas in CSS pixels and the screen's device pixel ratio. */
   resize(width: number, height: number, dpr: number) {
+    if (this.busy) {
+      this.waiting.size = [width, height, dpr]
+      return
+    }
     this.css = { width: Math.max(1, width), height: Math.max(1, height), dpr }
     this.renderer.setPixelRatio(dpr)
     this.renderer.setSize(this.css.width, this.css.height, false)
@@ -188,6 +234,7 @@ export class MoleculeRenderer {
 
   /** The atom (sphere index) under a point in CSS pixels, or -1 for the background. */
   pick(x: number, y: number): number {
+    if (this.busy) return -1
     const k = internalPerCss(this.css.dpr)
     const w = this.dataRT.width
     const h = this.dataRT.height
@@ -201,12 +248,18 @@ export class MoleculeRenderer {
 
   /** Draws the view on the canvas. 'draft' takes a quarter of the shadow samples, for turning and dragging. */
   render(quality: Quality = 'final') {
+    if (this.busy) {
+      this.waiting.draw = true
+      return
+    }
     if (!this.list || !this.recipe) {
       this.renderer.setRenderTarget(null)
       this.renderer.setClearColor(0xffffff, 0)
       this.renderer.clear()
       return
     }
+    // The screen always shows the whole picture, even if an export of layers stopped part way.
+    this.composeMaterial.uniforms.uPass.value = 0
     const k = internalPerCss(this.css.dpr)
     const iw = Math.round(this.css.width * k)
     const ih = Math.round(this.css.height * k)
@@ -230,17 +283,58 @@ export class MoleculeRenderer {
    * Renders an image of `width` x `height` pixels at `scale` pixels per ångström, centred like the view, in tiles,
    * supersampled 2x as the reference was. Returns straight (not premultiplied) RGBA, top row first.
    */
-  async renderImage(opts: { width: number; height: number; scale: number; transparent: boolean; onProgress?: (done: number) => void }) {
+  async renderImage(opts: ImageOptions) {
+    return (await this.renderLayers({ ...opts, passes: [0] }))[0]
+  }
+
+  /**
+   * The same, as several pictures from one set of passes: 0 the picture; 1 flat colour, 2 shadow, 3 depth fade and
+   * 4 lines, which stack back into the picture with normal blending, for designers who want to work on each.
+   */
+  renderLayers(opts: ImageOptions & { passes: number[] }): Promise<Picture[]> {
+    const job = this.queue.then(() => this.makeLayers(opts))
+    this.queue = job.catch(() => undefined)
+    return job
+  }
+
+  private async makeLayers(opts: ImageOptions & { passes: number[] }): Promise<Picture[]> {
     if (!this.list || !this.recipe) throw new Error('Nothing to draw yet. Open a molecule first.')
+    const screen = { view: this.view, recipe: this.recipe }
+    if (opts.view) this.view = { rotation: [...opts.view.rotation], pan: [...opts.view.pan], scale: opts.view.scale }
+    if (opts.recipe) this.recipe = opts.recipe
+    this.busy = true
+    try {
+      return await this.tiles(opts)
+    } finally {
+      this.view = screen.view
+      this.recipe = screen.recipe
+      this.busy = false
+      this.composeMaterial.uniforms.uPass.value = 0
+      this.renderer.setRenderTarget(null)
+      const w = this.waiting
+      this.waiting = {}
+      if (w.list) this.setDrawList(w.list)
+      if (w.colors) this.setColors(w.colors)
+      if (w.recipe) this.setRecipe(w.recipe)
+      if (w.view) this.setView(w.view)
+      if (w.size) this.resize(...w.size)
+      if (w.draw || w.list || w.colors || w.recipe || w.view || w.size) this.onIdle?.()
+    }
+  }
+
+  private async tiles(opts: ImageOptions & { passes: number[] }): Promise<Picture[]> {
     const { width, height, scale } = opts
     const ss = 2
     const pxPerA = scale * ss
-    const r = this.recipe
+    const r = this.recipe!
     const kernel = 3 * Math.max(1, r.lineWeight) * (1 + Math.max(r.drawing.outline, r.drawing.chains))
     const margin = 2 * Math.ceil((r.shadow.on ? r.shadow.reach * pxPerA : 0) / 2 + kernel + 2)
     const maxT = Math.min(this.maxTextureSize, 4096)
+    if (2 * margin > maxT - 256) {
+      throw new Error('At this size the shadows reach too far past each tile for the graphics card. Make the export smaller, or shorten the shadows’ reach in Look.')
+    }
     const tile = Math.max(256, Math.floor((maxT - 2 * margin) / ss) * ss)
-    const out = new Uint8ClampedArray(width * height * 4)
+    const outs = opts.passes.map(() => new Uint8ClampedArray(width * height * 4))
     const fullW = width * ss
     const fullH = height * ss
     const halfW = width / 2 / scale
@@ -249,6 +343,7 @@ export class MoleculeRenderer {
     const left = cx - halfW
     const top = cy + halfH
     const downRT = makeTarget(2, 2, THREE.UnsignedByteType, THREE.RGBAFormat, false)
+    try {
     const tiles: [number, number][] = []
     for (let ty = 0; ty < fullH; ty += tile) for (let tx = 0; tx < fullW; tx += tile) tiles.push([tx, ty])
     let done = 0
@@ -265,42 +360,56 @@ export class MoleculeRenderer {
         top: top - y0 / pxPerA,
         bottom: top - (y0 + ih) / pxPerA,
       }
-      this.drawPasses(iw, ih, frustum, pxPerA, 1, 'final', opts.transparent ? 0 : 1)
-      // Down 2x, skipping the margin.
       const ow = tw / ss
       const oh = th / ss
-      downRT.setSize(ow, oh)
-      this.downMaterial.uniforms.tSource.value = this.colorRT.texture
-      this.downMaterial.uniforms.uFactor.value = ss
-      ;(this.downMaterial.uniforms.uOffset.value as THREE.Vector2).set(margin, margin)
-      this.quad.material = this.downMaterial
-      this.renderer.setRenderTarget(downRT)
-      this.renderer.render(this.quadScene, this.quadCamera)
       const pixels = new Uint8Array(ow * oh * 4)
-      this.renderer.readRenderTargetPixels(downRT, 0, 0, ow, oh, pixels)
-      // Flip rows into the image and undo the premultiplied alpha.
       const ox = tx / ss
       const oy = ty / ss
-      for (let row = 0; row < oh; row++) {
-        const src = (oh - 1 - row) * ow * 4
-        const dst = ((oy + row) * width + ox) * 4
-        for (let i = 0; i < ow * 4; i += 4) {
-          const a = pixels[src + i + 3]
-          const f = a ? 255 / a : 0
-          out[dst + i] = Math.min(255, Math.round(pixels[src + i] * f))
-          out[dst + i + 1] = Math.min(255, Math.round(pixels[src + i + 1] * f))
-          out[dst + i + 2] = Math.min(255, Math.round(pixels[src + i + 2] * f))
-          out[dst + i + 3] = a
+      for (let k = 0; k < opts.passes.length; k++) {
+        const u = this.composeMaterial.uniforms
+        u.uPass.value = opts.passes[k]
+        if (k === 0) this.drawPasses(iw, ih, frustum, pxPerA, 1, 'final', opts.transparent || opts.passes[0] > 0 ? 0 : 1)
+        else {
+          // The same depth, shadow and outline; only the colour pass again.
+          u.uBackgroundAlpha.value = opts.transparent || opts.passes[k] > 0 ? 0 : 1
+          this.quad.material = this.composeMaterial
+          this.renderer.setRenderTarget(this.colorRT)
+          this.renderer.render(this.quadScene, this.quadCamera)
+        }
+        // Down 2x, skipping the margin.
+        downRT.setSize(ow, oh)
+        this.downMaterial.uniforms.tSource.value = this.colorRT.texture
+        this.downMaterial.uniforms.uFactor.value = ss
+        ;(this.downMaterial.uniforms.uOffset.value as THREE.Vector2).set(margin, margin)
+        this.quad.material = this.downMaterial
+        this.renderer.setRenderTarget(downRT)
+        this.renderer.render(this.quadScene, this.quadCamera)
+        this.renderer.readRenderTargetPixels(downRT, 0, 0, ow, oh, pixels)
+        // Flip rows into the image and undo the premultiplied alpha.
+        const out = outs[k]
+        for (let row = 0; row < oh; row++) {
+          const src = (oh - 1 - row) * ow * 4
+          const dst = ((oy + row) * width + ox) * 4
+          for (let i = 0; i < ow * 4; i += 4) {
+            const a = pixels[src + i + 3]
+            const f = a ? 255 / a : 0
+            out[dst + i] = Math.min(255, Math.round(pixels[src + i] * f))
+            out[dst + i + 1] = Math.min(255, Math.round(pixels[src + i + 1] * f))
+            out[dst + i + 2] = Math.min(255, Math.round(pixels[src + i + 2] * f))
+            out[dst + i + 3] = a
+          }
         }
       }
+      this.composeMaterial.uniforms.uPass.value = 0
       done++
       opts.onProgress?.(done / tiles.length)
       // Let the page breathe between tiles.
       await new Promise((resolve) => setTimeout(resolve, 0))
     }
-    downRT.dispose()
-    this.renderer.setRenderTarget(null)
-    return { width, height, data: out }
+    return outs.map((data) => ({ width, height, data }))
+    } finally {
+      downRT.dispose()
+    }
   }
 
   /** The front and back of the molecule along the view, from the atoms, for fog. */

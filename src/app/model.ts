@@ -143,7 +143,8 @@ export function describeSphere(s: Structure, info: MoleculeInfo, list: DrawList,
   const entity = info.entities.find((e) => e.index === chain.entity)
   const what = kind === KIND.ligand ? 'ligand' : kind === KIND.ion ? 'ion' : kind === KIND.water ? 'water' : entity?.name ?? ''
   const copy = copies > 1 ? ` · copy ${list.copy[sphere] + 1} of ${copies}` : ''
-  return `${res} ${s.resSeq[i]} ${atom} · chain ${chain.id.trim() || '–'} · ${what}${copy}`
+  const ins = s.insCode[i] ? String.fromCharCode(s.insCode[i]) : ''
+  return `${res} ${s.resSeq[i]}${ins} ${atom} · chain ${chain.id.trim() || '–'} · ${what}${copy}`
 }
 
 /** Length, width and depth of what is drawn, along its own axes (longest first), spheres included, in Å. */

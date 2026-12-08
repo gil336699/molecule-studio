@@ -2,8 +2,9 @@
 // one for SVG, so the two formats hold the same drawing. Each item names its layer; the SVG keeps them as named
 // groups, which Illustrator, Inkscape and Affinity open as layers.
 
-export type Layer = 'Molecule' | 'Dimensions' | 'Scale bar' | 'View titles' | 'Legend' | 'Title block'
-export const LAYERS: Layer[] = ['Molecule', 'Dimensions', 'View titles', 'Scale bar', 'Legend', 'Title block']
+export type Layer = 'Background' | 'Molecule' | 'Colour' | 'Shadow' | 'Depth fade' | 'Lines' | 'Dimensions' | 'Scale bar' | 'View titles' | 'Legend' | 'Title block'
+/** Bottom to top. Colour, Shadow, Depth fade and Lines are the molecule taken apart, for designers. */
+export const LAYERS: Layer[] = ['Background', 'Molecule', 'Colour', 'Shadow', 'Depth fade', 'Lines', 'Dimensions', 'View titles', 'Scale bar', 'Legend', 'Title block']
 
 export interface Picture {
   width: number
@@ -42,7 +43,8 @@ let measurer: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | nul
 /** Width of a text in px, measured with the canvas the PNG is drawn on (SVG viewers come within a few per cent). */
 export function measureText(text: string, size: number, font: 'mono' | 'sans', weight = 400): number {
   if (!measurer) {
-    measurer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1).getContext('2d') : document.createElement('canvas').getContext('2d')
+    // Tests run without a canvas, and use the estimate below.
+    measurer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(1, 1).getContext('2d') : typeof document !== 'undefined' ? document.createElement('canvas').getContext('2d') : null
   }
   if (!measurer) return text.length * size * 0.6
   measurer.font = `${weight} ${size}px ${FONTS[font]}`
@@ -125,7 +127,9 @@ export async function paintSvg(
     for (const it of items) {
       if (it.layer !== layer) continue
       if (it.t === 'image') {
-        parts.push(`<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${await pngOf(it.picture)}"/>`)
+        // Both forms of the link: older Illustrator and Affinity read only xlink:href.
+        const url = await pngOf(it.picture)
+        parts.push(`<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${url}" xlink:href="${url}"/>`)
       } else if (it.t === 'line') {
         parts.push(`<line x1="${n(it.x1)}" y1="${n(it.y1)}" x2="${n(it.x2)}" y2="${n(it.y2)}" stroke="${it.color}" stroke-width="${n(it.width)}"/>`)
       } else if (it.t === 'rect') {
@@ -149,7 +153,7 @@ export async function paintSvg(
     }
   }
   return `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="${size?.w ?? `${width}px`}" height="${size?.h ?? `${height}px`}" viewBox="0 0 ${width} ${height}">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="${size?.w ?? `${width}px`}" height="${size?.h ?? `${height}px`}" viewBox="0 0 ${width} ${height}">
 <title>${esc(title)}</title>
 ${groups.join('\n')}
 </svg>

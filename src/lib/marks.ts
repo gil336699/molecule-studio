@@ -73,8 +73,8 @@ export interface MarkOptions {
   lengthUnit: 'A' | 'nm'
   /** Sheet pixel in output pixels: 1 on screen, dpi / 96 in a print. */
   unit: number
-  /** Room kept free at the bottom left for the legend, in output px, so the scale bar goes to the right. */
-  legendWidth?: number
+  /** Output px the scale bar is raised by, to sit over the legend when there is no room beside it. */
+  barLift?: number
 }
 
 /** The marks for a frame of `width` x `height` output px, the view at `scale` px per Å and `pan` Å. */
@@ -132,13 +132,18 @@ export function sheetMarks(box: Box, view: { scale: number; pan: readonly [numbe
     const w = length * view.scale
     const h = 5 * u
     const x0 = width - edge - w - 22 * u
-    const y0 = height - edge - 14 * u
+    const y0 = height - edge - 14 * u - (o.barLift ?? 0)
     for (let k = 0; k < 4; k++) {
       marks.push({ kind: 'rect', role: k % 2 ? 'bar-open' : 'bar-solid', x: x0 + (k * w) / 4, y: y0, w: w / 4, h })
     }
     const label = (v: number) => (o.lengthUnit === 'nm' ? +(v / 10).toPrecision(3) : +v.toPrecision(3)).toString()
     marks.push({ kind: 'text', role: 'bar-text', x: x0, y: y0 + h + 12 * u, text: '0', anchor: 'middle', rotate: 0 })
-    marks.push({ kind: 'text', role: 'bar-text', x: x0 + w / 2, y: y0 + h + 12 * u, text: label(length / 2), anchor: 'middle', rotate: 0 })
+    // The half way label, if it clears the 0 and the end label (mono letters are about 0.6 of their size wide).
+    const end = `${label(length)} ${o.lengthUnit === 'nm' ? 'nm' : 'Å'}`
+    const half = label(length / 2)
+    const charW = 0.6 * MARK_STYLE['bar-text'] * u
+    if (w / 2 - (half.length / 2 + Math.max(1, end.length / 2)) * charW > 6 * u)
+      marks.push({ kind: 'text', role: 'bar-text', x: x0 + w / 2, y: y0 + h + 12 * u, text: half, anchor: 'middle', rotate: 0 })
     marks.push({ kind: 'text', role: 'bar-text', x: x0 + w, y: y0 + h + 12 * u, text: `${label(length)} ${o.lengthUnit === 'nm' ? 'nm' : 'Å'}`, anchor: 'middle', rotate: 0 })
   }
   return marks

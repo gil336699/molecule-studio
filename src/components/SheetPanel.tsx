@@ -1,6 +1,10 @@
-// The Sheet tab: one view or the drawing set, the marks on the drawing, and the export at a real size.
-import type { ExportOptions, SheetOptions } from '../lib/project'
-import type { SheetSize } from '../lib/exportSheet'
+// The Sheet tab. First what the export is for (a paper figure, an abstract or slide, a design asset, a drawing
+// sheet) and its size, with the export button; then the layout and the marks on the drawing; then every detail of
+// the size and the file. The stage frames the export as it will be.
+import type { ReactNode } from 'react'
+import { SIZES, sizeOf, USES } from '../lib/exportPresets'
+import type { ExportOptions, Purpose, Shape, SheetOptions } from '../lib/project'
+import type { SheetPlan } from '../lib/sheetLayout'
 import { fromPx, groupThousands, UNITS, type Unit } from '../lib/units'
 import { Button, Check, Section, Seg } from './controls'
 
@@ -9,7 +13,9 @@ interface Props {
   updateSheet: (change: (s: SheetOptions) => SheetOptions) => void
   options: ExportOptions
   updateOptions: (change: (o: ExportOptions) => ExportOptions) => void
-  size: SheetSize | null
+  onUse: (use: Purpose) => void
+  onSize: (id: string) => void
+  plan: SheetPlan | null
   exporting: number | null
   canExport: boolean
   onExport: () => void
@@ -26,22 +32,107 @@ const LINE_WEIGHTS: { value: string; label: string }[] = [
   { value: '0.35', label: '0.35 mm' },
 ]
 
-const UNIT_NAMES: Record<Unit, string> = { mm: 'mm', in: 'in', px: 'px' }
+const FORMAT_NAME = { png: 'PNG', tiff: 'TIFF', svg: 'SVG' } as const
 
-export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, size, exporting, canExport, onExport, onSaveProject, scaleText }: Props) {
+/** A length in a unit, as the panel shows it. */
+function inUnit(px: number, unit: Unit, dpi: number) {
+  return unit === 'px' ? `${Math.round(px)} px` : `${fromPx(px, unit, dpi).toFixed(unit === 'mm' ? 0 : 2)} ${unit}`
+}
+
+/** A value typed in `from`, in `to`: the same print. */
+function convert(value: number, from: Unit, to: Unit, dpi: number) {
+  const px = from === 'px' ? value : from === 'in' ? value * dpi : (value / 25.4) * dpi
+  return to === 'px' ? Math.round(px) : +fromPx(px, to, dpi).toFixed(to === 'mm' ? 1 : 2)
+}
+
+function NumberRow({ id, label, tip, value, min, step, onChange, children }: { id: string; label: string; tip: string; value: number; min: number; step: number; onChange: (v: number) => void; children: ReactNode }) {
+  return (
+    <div className="row" data-tip={tip}>
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        className="field"
+        type="number"
+        min={min}
+        step={step}
+        value={value}
+        onChange={(e) => {
+          const v = Number(e.target.value)
+          if (v >= min) onChange(v)
+        }}
+      />
+      {children}
+    </div>
+  )
+}
+
+export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, onUse, onSize, plan, exporting, canExport, onExport, onSaveProject, scaleText }: Props) {
   const toggle = (k: 'dimensions' | 'scaleBar' | 'legend' | 'titleBlock') => (v: boolean) => updateSheet((x) => ({ ...x, [k]: v }))
   const setUnit = (unit: Unit) =>
-    updateOptions((x) => {
-      if (x.unit === unit) return x
-      // Keep the same print: convert the width into the new unit.
-      const px = x.unit === 'px' ? x.width : x.unit === 'in' ? x.width * x.dpi : (x.width / 25.4) * x.dpi
-      const width = unit === 'px' ? Math.round(px) : +fromPx(px, unit, x.dpi).toFixed(unit === 'mm' ? 1 : 2)
-      return { ...x, unit, width }
-    })
-  const heightText = size ? (o.unit === 'px' ? `${size.height} px` : `${fromPx(size.height, o.unit, o.dpi).toFixed(o.unit === 'mm' ? 1 : 2)} ${o.unit}`) : '–'
-  const problem = size?.problem
+    updateOptions((x) => (x.unit === unit ? x : { ...x, unit, width: convert(x.width, x.unit, unit, x.dpi), height: convert(x.height, x.unit, unit, x.dpi) }))
+  const preset = sizeOf(o)
+  const sizes = SIZES.filter((p) => p.use === o.purpose)
+  const problem = plan?.problem
+  const on = [s.dimensions && 'dimensions', s.scaleBar && 'scale bar', s.legend && 'legend', s.titleBlock && 'title block'].filter(Boolean).join(', ')
+  const summary = plan
+    ? [FORMAT_NAME[o.format], o.unit === 'px' ? null : `${inUnit(plan.width, o.unit, o.dpi).split(' ')[0]} × ${inUnit(plan.height, o.unit, o.dpi)}`, `${groupThousands(plan.width)} × ${groupThousands(plan.height)} px`, `${o.dpi} dpi`]
+        .filter(Boolean)
+        .join(' · ')
+    : '–'
+  const lengthMin = o.unit === 'px' ? 16 : 1
+  const lengthStep = o.unit === 'px' ? 1 : 0.1
   return (
     <>
+      <Section title="Export for">
+        <div className="seg stacked" role="group" aria-label="What the export is for">
+          {USES.map((u) => (
+            <button key={u.id} type="button" className="btn" aria-pressed={o.purpose === u.id} data-tip={u.tip} onClick={() => onUse(u.id)}>
+              {u.label}
+            </button>
+          ))}
+        </div>
+        <div className="row" data-tip="The size, from what this use asks for. The frame on the drawing shows it; Size and file, below, sets any other.">
+          <label htmlFor="ex-size">Size</label>
+          <select id="ex-size" className="field" value={preset?.id ?? ''} onChange={(e) => e.target.value && onSize(e.target.value)}>
+            {!preset && <option value="">Your own size</option>}
+            {sizes.map((p) => (
+              <option key={p.id} value={p.id} title={p.tip}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+          <span />
+        </div>
+        <p className="summary mono" aria-live="polite">
+          {summary}
+        </p>
+        {problem && (
+          <p className="status warn" role="alert">
+            {problem}
+          </p>
+        )}
+        {exporting !== null && (
+          <div className="progress" role="progressbar" aria-label="Export" aria-valuenow={Math.round(exporting * 100)} aria-valuemin={0} aria-valuemax={100} style={{ marginTop: 8 }}>
+            <i style={{ width: `${Math.round(exporting * 100)}%` }} />
+          </div>
+        )}
+        <div className="inline" style={{ marginTop: 10 }}>
+          <Button
+            primary
+            tip={`Save what the frame shows as ${FORMAT_NAME[o.format]}, with ${on || 'the molecule only'}.`}
+            keyHint="⌘E"
+            disabled={!canExport || !!problem || exporting !== null}
+            disabledTip={exporting !== null ? 'Exporting…' : !canExport ? 'Open a molecule first.' : (problem ?? '')}
+            onClick={onExport}
+          >
+            Export {FORMAT_NAME[o.format]}
+          </Button>
+          <Button tip="Save the molecule and every setting as a project file, to open again later." keyHint="⌘S" disabled={!canExport} disabledTip="Open a molecule first." onClick={onSaveProject}>
+            Save project
+          </Button>
+        </div>
+      </Section>
+
       <Section title="Layout">
         <Seg
           label="Layout"
@@ -60,7 +151,7 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, s
           <Check label="Dimensions" tip="The molecule’s width and height in the view, as redline dimensions." checked={s.dimensions} onChange={toggle('dimensions')} />
           <Check label="Scale bar" tip="A bar of solid and open blocks of a round length." checked={s.scaleBar} onChange={toggle('scaleBar')} />
           <Check label="Legend" tip="What each colour is." checked={s.legend} onChange={toggle('legend')} />
-          <Check label="Title block" tip="The molecule, its PDB ID, the view, the scale and the date, ruled across the bottom of exports." checked={s.titleBlock} onChange={toggle('titleBlock')} />
+          <Check label="Title block" tip="The molecule, its PDB ID, the view, the scale and the date, ruled across the bottom of the sheet." checked={s.titleBlock} onChange={toggle('titleBlock')} />
         </div>
         <div className="row two">
           <span className="label">Lengths in</span>
@@ -76,66 +167,78 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, s
         </div>
       </Section>
 
-      <Section title="Export">
+      <Section title="Size and file">
         <div className="row two">
           <span className="label">Format</span>
           <Seg
             label="Format"
             options={[
-              { value: 'png', label: 'PNG', tip: 'One picture, with its print size saved in it.' },
-              { value: 'svg', label: 'SVG', tip: 'Dimensions, scale bar, legend and title block as vector lines and text on their own layers, over the molecule picture.' },
+              { value: 'png', label: 'PNG', tip: 'One picture, with its resolution saved in it. Opens anywhere: slides, documents, the web.' },
+              { value: 'tiff', label: 'TIFF', tip: 'One picture, compressed without loss, with its resolution saved in it: the format journals ask for.' },
+              { value: 'svg', label: 'SVG', tip: 'Dimensions, scale bar, legend and title block as vector lines and text on their own layers, over the molecule picture, for Illustrator, Affinity or Inkscape.' },
             ]}
             value={o.format}
             onChange={(v) => updateOptions((x) => ({ ...x, format: v }))}
           />
         </div>
-        <div className="row" data-tip="Width of the export. The height follows the shape of the drawing on screen.">
-          <label htmlFor="ex-w">Width</label>
-          <input
-            id="ex-w"
-            className="field"
-            type="number"
-            min={o.unit === 'px' ? 16 : 1}
-            step={o.unit === 'px' ? 1 : 0.1}
-            value={o.width}
-            onChange={(e) => {
-              const v = Number(e.target.value)
-              if (v > 0) updateOptions((x) => ({ ...x, width: v }))
-            }}
+        <div className="label-row">Frame</div>
+        <Seg<Shape>
+          label="Frame"
+          full
+          options={[
+            {
+              value: 'molecule',
+              label: 'Fit molecule',
+              tip: 'Cropped close round the molecule and its marks; the height follows.',
+              disabled: s.layout === 'set',
+              disabledTip: 'The drawing set fills its frame. Choose Fixed size or Whole view.',
+            },
+            { value: 'fixed', label: 'Fixed size', tip: 'A set width and height. Move and zoom the molecule in the frame; F fits it.' },
+            { value: 'view', label: 'Whole view', tip: 'The whole drawing as on screen; the height follows its shape.' },
+          ]}
+          value={s.layout === 'set' && o.shape === 'molecule' ? 'view' : o.shape}
+          onChange={(v) => updateOptions((x) => ({ ...x, shape: v }))}
+        />
+        <NumberRow id="ex-w" label="Width" tip="Width of the export." value={o.width} min={lengthMin} step={lengthStep} onChange={(v) => updateOptions((x) => ({ ...x, width: v }))}>
+          <Seg
+            label="Unit"
+            options={UNITS.map((u) => ({ value: u, label: u, tip: u === 'px' ? 'Pixels, for screens and slides.' : u === 'mm' ? 'Millimetres on paper, at the resolution below.' : 'Inches on paper, at the resolution below.' }))}
+            value={o.unit}
+            onChange={setUnit}
           />
-          <Seg label="Unit" options={UNITS.map((u) => ({ value: u, label: UNIT_NAMES[u], tip: u === 'px' ? 'Pixels, for screens and slides.' : u === 'mm' ? 'Millimetres on paper, at the dpi below.' : 'Inches on paper, at the dpi below.' }))} value={o.unit} onChange={setUnit} />
-        </div>
-        {o.unit !== 'px' && (
-          <div className="row" data-tip="Dots per inch of the print. Journals ask for 300 to 600.">
-            <label htmlFor="ex-dpi">Resolution</label>
-            <input
-              id="ex-dpi"
-              className="field"
-              type="number"
-              min={36}
-              max={2400}
-              step={1}
-              value={o.dpi}
-              onChange={(e) => {
-                const v = Number(e.target.value)
-                if (v >= 36 && v <= 2400) updateOptions((x) => ({ ...x, dpi: v }))
-              }}
-            />
-            <span className="value">dpi</span>
-          </div>
-        )}
-        <div className="row two">
-          <span className="label">Height</span>
-          <span className="value">{heightText}</span>
-        </div>
-        {size && o.unit !== 'px' && (
+        </NumberRow>
+        {o.shape === 'fixed' ? (
+          <NumberRow id="ex-h" label="Height" tip="Height of the export." value={o.height} min={lengthMin} step={lengthStep} onChange={(v) => updateOptions((x) => ({ ...x, height: v }))}>
+            <span className="value">{o.unit}</span>
+          </NumberRow>
+        ) : (
           <div className="row two">
-            <span className="label">Pixels</span>
-            <span className="value">
-              {groupThousands(size.width)} × {groupThousands(size.height)}
-            </span>
+            <span className="label">Height</span>
+            <span className="value">{plan ? inUnit(plan.height, o.unit, o.dpi) : '–'}</span>
           </div>
         )}
+        <NumberRow
+          id="ex-dpi"
+          label="Resolution"
+          tip={o.unit === 'px' ? 'Saved in the file, so layout programs place it at a size; it doesn’t change the pixels.' : 'Dots per inch of the print. Journals ask for 300 to 600, or more for line art.'}
+          value={o.dpi}
+          min={36}
+          step={1}
+          onChange={(v) => v <= 2400 && updateOptions((x) => ({ ...x, dpi: v }))}
+        >
+          <span className="value">dpi</span>
+        </NumberRow>
+        <div className="row" data-tip={o.unit === 'px' ? 'Lettering for screens grows with the picture, as on screen. Set the size in mm or in to choose it in points.' : 'Size of the lettering on the printed page. Journals ask for 5 to 8 pt; the marks grow and shrink with it.'}>
+          <label htmlFor="ex-pt">Lettering</label>
+          <select id="ex-pt" className="field" value={o.lettering} disabled={o.unit === 'px'} onChange={(e) => updateOptions((x) => ({ ...x, lettering: Number(e.target.value) }))}>
+            {[...new Set([5, 6, 7, 8, 9, 10, 12, o.lettering])].sort((a, b) => a - b).map((pt) => (
+              <option key={pt} value={pt}>
+                {pt} pt
+              </option>
+            ))}
+          </select>
+          <span />
+        </div>
         <div className="row two">
           <span className="label">Scale</span>
           <span className="value">{scaleText}</span>
@@ -157,31 +260,15 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, s
           </select>
           <span />
         </div>
-        <Check label="No background" tip="Leave the background out, for placing the drawing over other work. The title block keeps its paper." checked={o.transparent} onChange={(v) => updateOptions((x) => ({ ...x, transparent: v }))} />
-        {problem && (
-          <p className="status warn" role="alert" style={{ marginTop: 6 }}>
-            {problem}
-          </p>
-        )}
-        {exporting !== null && (
-          <div className="progress" role="progressbar" aria-label="Export" aria-valuenow={Math.round(exporting * 100)} aria-valuemin={0} aria-valuemax={100} style={{ marginTop: 8 }}>
-            <i style={{ width: `${Math.round(exporting * 100)}%` }} />
-          </div>
-        )}
-        <div className="inline" style={{ marginTop: 10 }}>
-          <Button
-            primary
-            tip={`Save the drawing as ${o.format.toUpperCase()}, with what is on: ${[s.dimensions && 'dimensions', s.scaleBar && 'scale bar', s.legend && 'legend', s.titleBlock && 'title block'].filter(Boolean).join(', ') || 'the molecule only'}.`}
-            keyHint="⌘E"
-            disabled={!canExport || !!problem || exporting !== null}
-            disabledTip={exporting !== null ? 'Exporting…' : !canExport ? 'Open a molecule first.' : (problem ?? '')}
-            onClick={onExport}
-          >
-            Export {o.format.toUpperCase()}
-          </Button>
-          <Button tip="Save the molecule and every setting as a project file, to open again later." keyHint="⌘S" disabled={!canExport} disabledTip="Open a molecule first." onClick={onSaveProject}>
-            Save project
-          </Button>
+        <div className="stack">
+          <Check label="No background" tip="Leave the background out, for placing the drawing over other work. The title block and legend keep their paper." checked={o.transparent} onChange={(v) => updateOptions((x) => ({ ...x, transparent: v }))} />
+          <Check
+            label="Molecule in layers"
+            tip={o.format === 'svg' ? 'The molecule as four pictures on their own layers: flat colour, shadow, depth fade and lines. Stacked, they give the drawing; apart, each can be recoloured or hidden.' : 'Layers are for SVG. Choose SVG above.'}
+            checked={o.layers && o.format === 'svg'}
+            disabled={o.format !== 'svg'}
+            onChange={(v) => updateOptions((x) => ({ ...x, layers: v }))}
+          />
         </div>
       </Section>
     </>

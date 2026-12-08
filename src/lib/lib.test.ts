@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { layoutSet } from './drawingSet'
 import { fitBox, sheetMarks, viewBox } from './marks'
 import { crc32, readDpi, withDpi } from './png'
-import { defaultProject, merge, parseProject, ProjectError, serializeProject, VERSION } from './project'
+import { DEFAULT_EXPORT, defaultProject, merge, parseProject, ProjectError, serializeProject, VERSION } from './project'
 import { turn } from './turn'
 import { drawingScale, formatLength, formatScale, fromPx, niceLength, toPx } from './units'
 import { principalAxes } from '../molecule/axes'
@@ -156,7 +156,7 @@ describe('project files', () => {
     expect(p.recipe.shadow.floor).toBe(0.5)
     // 'view' is only for the export's line weight; a number setting never takes it.
     expect(p.recipe.shadow.reach).toBe(2.5)
-    expect(p.export.width).toBe(180)
+    expect(p.export.width).toBe(DEFAULT_EXPORT.width)
     expect(p.export.unit).toBe('mm')
   })
 

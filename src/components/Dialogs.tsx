@@ -65,8 +65,8 @@ export function QuickStart({ onClose }: { onClose: () => void }) {
           </li>
           <li>
             <span>
-              <b>Choose what the lines emphasise, then export.</b> In Look, draw lines round every atom, each residue or each chain. In Sheet, export PNG or SVG at a size
-              in mm, with its dimensions, scale bar and title block.
+              <b>Choose what it’s for, then export.</b> In Sheet, pick a paper figure, an abstract or slide, a design asset or a drawing sheet. The frame on the
+              drawing shows exactly what the file will hold; ⌘E saves it.
             </span>
           </li>
         </ol>

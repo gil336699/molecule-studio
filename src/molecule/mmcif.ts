@@ -2,7 +2,7 @@
 // Uses _atom_site for atoms, _entity and _struct_asym for molecule names, and _pdbx_struct_assembly_gen with
 // _pdbx_struct_oper_list for biological assemblies. Chains are named by their author ids, as in PDB files.
 import { ParseError, parsePdb, tidyName } from './pdb'
-import { StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
+import { AltFilter, StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
 
 type Loop = { fields: string[]; rows: string[][] }
 
@@ -142,8 +142,15 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
   const b = new StructureBuilder()
   const warnings: string[] = []
   const notes: string[] = []
-  const seen = new Set<string>()
-  let skippedAlt = 0
+  const alts = new AltFilter()
+  // Polymer entities: a HETATM in one is a modified residue of the chain (SEP, TPO, MLY), not a ligand.
+  const polymerEntities = new Set<string>()
+  const entityRows = loops.get('_entity')
+  if (entityRows) {
+    const cId = column(entityRows, 'id')
+    const cType = column(entityRows, 'type')
+    for (const r of entityRows.rows) if (cType >= 0 && r[cType] === 'polymer') polymerEntities.add(r[cId])
+  }
   let firstModel: string | null = null
   const models = new Set<string>()
   const labelToAuth = new Map<string, string>()
@@ -162,22 +169,17 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     const resSeq = cSeq >= 0 ? parseInt(r[cSeq], 10) || 0 : 0
     const ins = cIns >= 0 && !blank(r[cIns]) ? r[cIns] : ''
     const alt = cAlt >= 0 && !blank(r[cAlt]) ? r[cAlt] : ''
-    if (alt) {
-      const key = `${chain}|${resSeq}|${ins}|${atomName}`
-      if (seen.has(key)) {
-        skippedAlt++
-        continue
-      }
-      seen.add(key)
-    }
+    if (!alts.keep(`${chain}|${resSeq}|${ins}`, alt)) continue
     if (cLabelAsym >= 0) labelToAuth.set(r[cLabelAsym], chain)
     if (cEntity >= 0 && !entityOfChain.has(chain) && r[cGroup] === 'ATOM') entityOfChain.set(chain, r[cEntity])
     const el = cEl >= 0 ? r[cEl] : atomName[0]
     const element = el.length === 2 ? el[0].toUpperCase() + el[1].toLowerCase() : el.toUpperCase()
-    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, cGroup >= 0 && r[cGroup] === 'HETATM')
+    const het = cGroup >= 0 && r[cGroup] === 'HETATM' && !(cEntity >= 0 && polymerEntities.has(r[cEntity]))
+    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, het, ins)
   }
   if (b.count === 0) throw new ParseError('This file has no readable atoms.')
-  if (skippedAlt) notes.push(`${seen.size.toLocaleString('en-US')} atoms have alternate positions; the first of each is drawn.`)
+  const altNote = alts.note()
+  if (altNote) notes.push(altNote)
   if (models.size > 1) notes.push(`Drawing model 1 of ${models.size}.`)
 
   // Molecule names: _entity.pdbx_description, one per entity id.
@@ -233,11 +235,22 @@ function readAssemblies(loops: Map<string, Loop>, labelToAuth: Map<string, strin
   const cExpr = column(gen, 'oper_expression')
   const cList = column(gen, 'asym_id_list')
   const byId = new Map<string, Assembly>()
+  // Chains are drawn by author id, which can hold several label chains (a protein and its ligands). Rows that list
+  // label chains of one author chain with the same operators would copy it twice; each author chain is taken once
+  // per operator expression.
+  const taken = new Set<string>()
   for (const r of gen.rows) {
     const asmId = r[cAsm]
     let asm = byId.get(asmId)
     if (!asm) byId.set(asmId, (asm = { id: asmId, groups: [] }))
-    const chains = [...new Set(r[cList].split(',').map((s) => labelToAuth.get(s.trim()) ?? s.trim()))]
+    const expr = r[cExpr].replace(/\s+/g, '')
+    const chains = [...new Set(r[cList].split(',').map((s) => labelToAuth.get(s.trim()) ?? s.trim()))].filter((c) => {
+      const key = `${asmId}|${c}|${expr}`
+      if (taken.has(key)) return false
+      taken.add(key)
+      return true
+    })
+    if (!chains.length) continue
     const matrices = expandOperators(r[cExpr], ops)
     if (matrices.length) asm.groups.push({ chains, operators: matrices })
   }

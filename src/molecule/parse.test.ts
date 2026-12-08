@@ -29,7 +29,7 @@ describe('PDB files', () => {
     expect(s.atomCount).toBe(2)
     expect(s.x[1]).toBeCloseTo(2)
     expect(s.warnings).toEqual([])
-    expect(s.notes[0]).toMatch(/1 atoms have alternate positions/)
+    expect(s.notes[0]).toMatch(/1 residue has alternate positions/)
   })
 
   it('reads the first model only', () => {

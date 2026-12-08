@@ -7,10 +7,13 @@ import type { DrawList } from '../molecule/appearance'
 import type { DrawingView } from '../molecule/axes'
 import { cloneRecipe, type Recipe } from '../illustrate/recipe'
 import { MoleculeRenderer, type Quality, type ViewState } from '../render/renderer'
-import { layoutSet, type SetCell } from '../lib/drawingSet'
-import { fitBox, sheetMarks, viewBox, type Mark } from '../lib/marks'
-import type { SheetOptions } from '../lib/project'
-import type { LegendRow } from '../lib/exportSheet'
+import type { SetCell } from '../lib/drawingSet'
+import { viewBox } from '../lib/marks'
+import type { ExportOptions, SheetOptions } from '../lib/project'
+import type { LegendRow } from '../app/model'
+import { FONTS, type Item } from '../lib/scene'
+import { fitView, legendSize, localDate, overlayItems, planSheet, scaleLabel, setCells as layoutCells, titleCells, type Rect, type SheetPlan, type TitleInfo } from '../lib/sheetLayout'
+import { fromPx } from '../lib/units'
 import { turn } from '../lib/turn'
 
 export interface ViewportHandle {
@@ -33,7 +36,10 @@ interface Props {
   recipe: Recipe
   axes: number[][] | null
   sheet: SheetOptions
+  /** The export: the stage frames it, and draws its marks at their size against the molecule. */
+  options: ExportOptions
   legend: LegendRow[]
+  title: TitleInfo
   describe: (sphere: number) => string | null
   onViewChange: (v: ViewState) => void
   onOpenView: (view: DrawingView) => void
@@ -45,7 +51,7 @@ const TURN_PER_PX = 0.008
 const SETTLE_MS = 180
 
 export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(props, ref) {
-  const { list, geometryKey, recipe, axes, sheet, legend, describe, onViewChange, onOpenView, onEngineError, children } = props
+  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, onViewChange, onOpenView, onEngineError, children } = props
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const setCanvas = useRef<HTMLCanvasElement>(null)
@@ -55,28 +61,49 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const sched = useRef({ raf: 0, timer: 0, idle: 0, pending: null as Quality | null })
   const lastKey = useRef('')
   const listRef = useRef<DrawList | null>(null)
-  const [marks, setMarks] = useState<Mark[]>([])
+  const [overlay, setOverlay] = useState<{ plan: SheetPlan; items: Item[] } | null>(null)
   const [moving, setMoving] = useState(false)
   const [hover, setHover] = useState<{ x: number; y: number; text: string } | null>(null)
   const [frame, setFrame] = useState({ width: 1, height: 1 })
   const [failed, setFailed] = useState<string | null>(null)
-  const [setCells, setSetCells] = useState<{ cells: SetCell[]; scale: number; marks: Mark[][]; bar: Mark[] } | null>(null)
+  const [setCells, setSetCells] = useState<{ cells: SetCell[]; picture: Rect; items: Item[]; plan: SheetPlan } | null>(null)
   const [setBusy, setSetBusy] = useState(false)
   const layout = sheet.layout
-  const sheetRef = useRef(sheet)
+  const latest = useRef({ sheet, options, legend, title, recipe })
   const changed = useRef(onViewChange)
   useLayoutEffect(() => {
-    sheetRef.current = sheet
+    latest.current = { sheet, options, legend, title, recipe }
     changed.current = onViewChange
   })
 
+  /** The export's plan for a view, from the latest options. */
+  const planFor = useCallback((v: ViewState) => {
+    const l = listRef.current!
+    const { sheet: s, options: o, legend: rows, recipe: r } = latest.current
+    const box = viewBox(l.position, l.radius, l.count, v.rotation)
+    return { box, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 } }) }
+  }, [])
+
   const updateMarks = useCallback(() => {
     const l = listRef.current
-    const s = sheetRef.current
-    if (!l || !l.count) return setMarks([])
-    const box = viewBox(l.position, l.radius, l.count, view.current.rotation)
-    setMarks(sheetMarks(box, view.current, size.current.width, size.current.height, { dimensions: s.dimensions, scaleBar: s.scaleBar, lengthUnit: s.lengthUnit, unit: 1 }))
-  }, [])
+    if (!l || !l.count) return setOverlay(null)
+    const { sheet: s, options: o, legend: rows, title: info } = latest.current
+    const { box, plan } = planFor(view.current)
+    if (s.layout === 'set') return setOverlay({ plan, items: [] })
+    const scale = view.current.scale
+    const items = overlayItems({
+      width: plan.rect.w,
+      height: plan.rect.h,
+      pictureHeight: plan.picture.h,
+      unit: plan.screenUnit,
+      sheet: s,
+      legend: rows,
+      title: titleCells(info, scaleLabel(scale * plan.zoom, o), localDate()),
+      stacked: plan.stacked,
+      single: { box, scale, pan: plan.pan },
+    })
+    setOverlay({ plan, items })
+  }, [planFor])
 
   const draw = useCallback(
     (quality: Quality) => {
@@ -135,6 +162,8 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     const c = canvas.current!
     try {
       engine.current = new MoleculeRenderer(c)
+      // An export or the drawing set held the engine; draw what the screen asked for meanwhile.
+      engine.current.onIdle = () => request('final')
       // For QA scripts in development: the engine of the page.
       if (import.meta.env.DEV) (window as unknown as { __engine?: MoleculeRenderer }).__engine = engine.current
     } catch (e) {
@@ -160,7 +189,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       engine.current?.dispose()
       engine.current = null
     }
-  }, [])
+  }, [request])
 
   /**
    * Reads the stage's size. Called by the resize observer and before every fit: a hidden pane runs no resize
@@ -177,13 +206,16 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     size.current = { width: w, height: h, dpr }
     engine.current?.resize(w, h, dpr)
     setFrame({ width: w, height: h })
+    // Resizing clears the canvas, so draw again, whoever measured: a move to a screen of another pixel ratio
+    // changes no CSS size, so the resize observer never hears of it.
+    request('final')
     return true
-  }, [])
+  }, [request])
 
   // Size.
   useEffect(() => {
     const ro = new ResizeObserver(() => {
-      if (measure()) request('final')
+      measure()
     })
     ro.observe(stage.current!)
     return () => ro.disconnect()
@@ -207,9 +239,9 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
 
   useEffect(() => {
     updateMarks()
-  }, [sheet.dimensions, sheet.scaleBar, sheet.lengthUnit, frame, updateMarks])
+  }, [sheet, options, legend, title, recipe.lineWeight, frame, updateMarks])
 
-  // The drawing set: four still pictures at one scale.
+  // The drawing set: four still pictures at one scale, in the export's frame.
   useEffect(() => {
     if (layout !== 'set' || !list || !axes || !engine.current) {
       setSetCells(null)
@@ -219,26 +251,31 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     const r = engine.current
     const timer = window.setTimeout(async () => {
       const { width, height, dpr } = size.current
-      const set = layoutSet(list.position, list.radius, list.count, axes, width, height, 1)
+      const { plan } = planFor(view.current)
+      const p = plan.picture
+      const su = plan.screenUnit
+      const set = layoutCells(list, axes, p.w, p.h, su)
       setSetBusy(true)
-      const saved = r.getView()
       const screenRecipe = cloneRecipe(recipe)
       // Images count lines in their own pixels; these are device pixels, so the lines keep their screen weight.
       screenRecipe.lineWeight = recipe.lineWeight * dpr
-      r.setRecipe(screenRecipe)
       const pictures: { cell: SetCell; img: { width: number; height: number; data: Uint8ClampedArray } }[] = []
       try {
         for (const cell of set.cells) {
-          r.setView({ rotation: cell.rotation, pan: cell.pan, scale: set.scale })
-          const img = await r.renderImage({ width: Math.round(cell.w * dpr), height: Math.round(cell.picture * dpr), scale: set.scale * dpr, transparent: false })
+          const img = await r.renderImage({
+            width: Math.max(1, Math.round(cell.w * dpr)),
+            height: Math.max(1, Math.round(cell.picture * dpr)),
+            scale: set.scale * dpr,
+            transparent: true,
+            view: { rotation: cell.rotation, pan: cell.pan, scale: set.scale },
+            recipe: screenRecipe,
+          })
           if (cancelled) return
           pictures.push({ cell, img })
         }
       } catch (e) {
         onEngineError(e instanceof Error ? e.message : String(e))
       } finally {
-        r.setView(saved)
-        r.setRecipe(recipe)
         if (!cancelled) setSetBusy(false)
       }
       if (cancelled) return
@@ -246,26 +283,32 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       c.width = Math.round(width * dpr)
       c.height = Math.round(height * dpr)
       const ctx = c.getContext('2d')!
-      ctx.fillStyle = '#ffffff'
+      ctx.fillStyle = recipe.background
       ctx.fillRect(0, 0, c.width, c.height)
-      for (const { cell, img } of pictures) ctx.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), Math.round(cell.x * dpr), Math.round(cell.y * dpr))
-      const s = sheetRef.current
-      setSetCells({
-        cells: set.cells,
-        scale: set.scale,
-        marks: set.cells.map((cell) =>
-          sheetMarks(cell.box, { scale: set.scale, pan: cell.pan }, cell.w, cell.picture, { dimensions: s.dimensions, scaleBar: false, lengthUnit: s.lengthUnit, unit: 1 }),
-        ),
-        bar: sheetMarks({ minX: 0, maxX: 0, minY: 0, maxY: 0 }, { scale: set.scale, pan: [0, 0] }, width, height, { dimensions: false, scaleBar: s.scaleBar, lengthUnit: s.lengthUnit, unit: 1 }),
+      for (const { cell, img } of pictures) {
+        const tile = new OffscreenCanvas(img.width, img.height)
+        tile.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0)
+        ctx.drawImage(tile, Math.round((p.x + cell.x) * dpr), Math.round((p.y + cell.y) * dpr))
+      }
+      const { sheet: s, options: o, legend: rows, title: info } = latest.current
+      const items = overlayItems({
+        width: plan.rect.w,
+        height: plan.rect.h,
+        pictureHeight: p.h,
+        unit: su,
+        sheet: s,
+        legend: rows,
+        title: titleCells(info, scaleLabel(set.scale * plan.zoom, o), localDate()),
+        stacked: false,
+        set,
       })
-      // The engine's own picture was drawn over by the set; draw it again for when the set closes.
-      request('final')
+      setSetCells({ cells: set.cells, picture: p, items, plan })
     }, 120)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [layout, list, geometryKey, axes, recipe, frame, sheet.dimensions, sheet.scaleBar, sheet.lengthUnit, onEngineError, request])
+  }, [layout, list, geometryKey, axes, recipe, frame, sheet, options, legend, title, onEngineError, planFor])
 
   const fitTo = useCallback(
     (rotation: [number, number, number, number]): ViewState => {
@@ -275,14 +318,32 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       if (!l) {
         view.current = { rotation, pan: [0, 0], scale: view.current.scale }
       } else {
-        const fit = fitBox(viewBox(l.position, l.radius, l.count, rotation), width, height, 0.72)
-        view.current = { rotation, pan: fit.pan, scale: fit.scale }
+        const { sheet: s, options: o, legend: rows, recipe: r } = latest.current
+        const fit = fitView({
+          stage: { width, height },
+          box: viewBox(l.position, l.radius, l.count, rotation),
+          sheet: s,
+          options: o,
+          recipe: r,
+          legend: s.legend ? legendSize(rows) : { w: 0, h: 0 },
+        })
+        view.current = { rotation, pan: fit.pan, scale: clampScale(fit.scale) }
       }
       request('final')
       return { ...view.current }
     },
     [measure, request],
   )
+
+  // A new shape of frame (a crop, or a fixed shape of another aspect) refits the molecule in it.
+  const shapeKey = `${options.shape}:${options.shape === 'fixed' ? (options.width / options.height).toFixed(4) : ''}:${layout}`
+  const lastShape = useRef(shapeKey)
+  useEffect(() => {
+    if (lastShape.current === shapeKey) return
+    lastShape.current = shapeKey
+    if (!listRef.current || layout === 'set') return
+    changed.current(fitTo(view.current.rotation))
+  }, [shapeKey, layout, fitTo])
 
   const nudge = useCallback(
     (kind: 'turn' | 'move' | 'zoom', dx: number, dy: number) => {
@@ -309,7 +370,11 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         return { width: size.current.width, height: size.current.height }
       },
       renderer: () => engine.current,
-      redraw: () => request('final'),
+      redraw: () => {
+        // The look on the panel, not whatever an export last set.
+        engine.current?.setRecipe(latest.current.recipe)
+        request('final')
+      },
       nudge,
     }),
     [fitTo, measure, nudge, request],
@@ -368,7 +433,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   useEffect(() => {
     const c = canvas.current!
     const onWheel = (e: WheelEvent) => {
-      if (sheetRef.current.layout === 'set') return
+      if (latest.current.sheet.layout === 'set') return
       e.preventDefault()
       const box = c.getBoundingClientRect()
       const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1
@@ -404,7 +469,8 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     const box = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - box.left
     const y = e.clientY - box.top
-    const cell = setCells.cells.find((c) => x >= c.x && x < c.x + c.w && y >= c.y && y < c.y + c.h)
+    const { x: px, y: py } = setCells.picture
+    const cell = setCells.cells.find((c) => x >= px + c.x && x < px + c.x + c.w && y >= py + c.y && y < py + c.y + c.h)
     if (cell) onOpenView(cell.view)
   }
 
@@ -430,41 +496,27 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         aria-label="Drawing set: top, axonometric, front and right side views. Click a view to open it."
         onClick={onSetClick}
       />
-      {layout === 'single' && list && (
+      {layout === 'single' && list && overlay && (
         <svg className="marks" data-hide={moving || undefined} aria-hidden="true">
-          <MarkShapes marks={marks} />
+          <g transform={`translate(${overlay.plan.rect.x} ${overlay.plan.rect.y})`}>
+            <ItemShapes items={overlay.items} />
+          </g>
         </svg>
       )}
       {layout === 'set' && setCells && (
         <svg className="marks" aria-hidden="true">
-          <line className="cell-rule" x1={frame.width / 2} y1={0} x2={frame.width / 2} y2={frame.height} />
-          <line className="cell-rule" x1={0} y1={frame.height / 2} x2={frame.width} y2={frame.height / 2} />
-          {setCells.cells.map((c, k) => (
-            <g key={c.view} transform={`translate(${c.x} ${c.y})`}>
-              <MarkShapes marks={setCells.marks[k]} />
-              <ViewTitle number={c.number} title={c.title} x={14} y={c.h - 11} />
-            </g>
-          ))}
-          <MarkShapes marks={setCells.bar} />
+          <g transform={`translate(${setCells.plan.rect.x} ${setCells.plan.rect.y})`}>
+            <ItemShapes items={setCells.items} />
+          </g>
         </svg>
       )}
-      {sheet.legend && legend.length > 0 && (
-        <table className={`legend${layout === 'set' ? ' top-right' : ''}`} aria-label="Legend">
-          <tbody>
-            {legend.map((row) => (
-              <tr key={row.name}>
-                <td>
-                  <span className="swatches">
-                    {row.colors.slice(0, 14).map((c, i) => (
-                      <span key={i} className="swatch" style={{ background: c }} />
-                    ))}
-                  </span>{' '}
-                  {row.name}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {list && (overlay || setCells) && (
+        <FrameMarks
+          plan={layout === 'set' && setCells ? setCells.plan : overlay!.plan}
+          stage={frame}
+          options={options}
+          hide={moving && options.shape === 'molecule' && layout === 'single'}
+        />
       )}
       {hover && (
         <div className="pick" style={{ left: Math.min(hover.x + 14, frame.width - 260), top: Math.min(hover.y + 16, frame.height - 40) }}>
@@ -482,35 +534,70 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   )
 })
 
-function MarkShapes({ marks }: { marks: Mark[] }) {
+/** The overlay's items as SVG, drawn as the export's painters draw them. */
+function ItemShapes({ items }: { items: Item[] }) {
   return (
     <>
-      {marks.map((m, i) => {
-        if (m.kind === 'line') return <line key={i} className={m.role} x1={m.x1} y1={m.y1} x2={m.x2} y2={m.y2} />
-        if (m.kind === 'rect') return <rect key={i} className={m.role} x={m.x} y={m.y} width={m.w} height={m.h} />
-        return (
-          <text key={i} className={m.role} x={m.x} y={m.y} textAnchor={m.anchor} transform={m.rotate ? `rotate(${m.rotate} ${m.x} ${m.y})` : undefined}>
-            {m.text}
-          </text>
-        )
+      {items.map((it, i) => {
+        if (it.t === 'line') return <line key={i} x1={it.x1} y1={it.y1} x2={it.x2} y2={it.y2} stroke={it.color} strokeWidth={it.width} />
+        if (it.t === 'rect') return <rect key={i} x={it.x} y={it.y} width={it.w} height={it.h} fill={it.fill ?? 'none'} stroke={it.stroke} strokeWidth={it.stroke ? (it.width ?? 1) : undefined} />
+        if (it.t === 'circle') return <circle key={i} cx={it.cx} cy={it.cy} r={it.r} fill={it.fill ?? 'none'} stroke={it.stroke} strokeWidth={it.stroke ? (it.width ?? 1) : undefined} />
+        if (it.t === 'text')
+          return (
+            <text
+              key={i}
+              x={it.x}
+              y={it.y}
+              style={{ fontFamily: FONTS[it.font], fontSize: it.size, fontWeight: it.weight ?? 400 }}
+              fill={it.color}
+              textAnchor={it.anchor}
+              transform={it.rotate ? `rotate(${it.rotate} ${it.x} ${it.y})` : undefined}
+            >
+              {it.text}
+            </text>
+          )
+        return null
       })}
     </>
   )
 }
 
-function ViewTitle({ number, title, x, y }: { number: number; title: string; x: number; y: number }) {
-  const cx = x + 8
-  const cy = y - 4
+/**
+ * The export's frame on the stage, when it is not the whole stage: what lies outside is veiled, crop marks stand at
+ * the corners, and a label gives the export's size.
+ */
+function FrameMarks({ plan, stage, options: o, hide }: { plan: SheetPlan; stage: { width: number; height: number }; options: ExportOptions; hide: boolean }) {
+  const { x, y, w, h } = plan.rect
+  const whole = Math.abs(x) < 0.5 && Math.abs(y) < 0.5 && Math.abs(w - stage.width) < 1 && Math.abs(h - stage.height) < 1
+  if (whole) return null
+  const size =
+    o.unit === 'px'
+      ? `${plan.width} × ${plan.height} px`
+      : `${fromPx(plan.width, o.unit, o.dpi).toFixed(o.unit === 'mm' ? 0 : 2)} × ${fromPx(plan.height, o.unit, o.dpi).toFixed(o.unit === 'mm' ? 0 : 2)} ${o.unit} · ${o.dpi} dpi`
+  const gap = 4
+  const len = 12
+  const corners: [number, number, number, number][] = [
+    [x, y, -1, -1],
+    [x + w, y, 1, -1],
+    [x, y + h, -1, 1],
+    [x + w, y + h, 1, 1],
+  ]
   return (
-    <g className="view-title">
-      <circle cx={cx} cy={cy} r={8} />
-      <text className="vt-n" x={cx} y={cy + 4} textAnchor="middle">
-        {number}
-      </text>
-      <text className="vt-name" x={cx + 15} y={y}>
-        {title}
-      </text>
-    </g>
+    <svg className="frame-marks" data-hide={hide || undefined} aria-hidden="true">
+      <path className="veil" fillRule="evenodd" d={`M0 0H${stage.width}V${stage.height}H0Z M${x} ${y}H${x + w}V${y + h}H${x}Z`} />
+      <rect className="edge" x={x} y={y} width={w} height={h} />
+      {corners.map(([cx, cy, dx, dy], i) => (
+        <g key={i} className="crop">
+          <line x1={cx + dx * gap} y1={cy} x2={cx + dx * (gap + len)} y2={cy} />
+          <line x1={cx} y1={cy + dy * gap} x2={cx} y2={cy + dy * (gap + len)} />
+        </g>
+      ))}
+      {y > 18 && (
+        <text className="frame-label" x={x + 8} y={y - 8}>
+          {`Export ${size}`}
+        </text>
+      )}
+    </svg>
   )
 }
 

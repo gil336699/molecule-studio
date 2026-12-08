@@ -1,0 +1,198 @@
+// The export: its plan (frame, crop and size), the overlay the stage and the file share, the uses and sizes,
+// TIFF files, and project files with bad values in them.
+import { describe, expect, it } from 'vitest'
+import { PRESETS, cloneRecipe } from '../illustrate/recipe'
+import { chooseSize, chooseUse, SIZES, sizeOf } from './exportPresets'
+import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, SCHEMA, type ExportOptions, type SheetOptions } from './project'
+import { fitView, legendSize, overlayItems, planSheet, type PlanInput } from './sheetLayout'
+import { encodeTiff } from './tiff'
+import { sheetMarks } from './marks'
+import type { Item } from './scene'
+
+const recipe = cloneRecipe(PRESETS.drawing.recipe)
+const box = { minX: -20, maxX: 20, minY: -10, maxY: 10 }
+const stage = { width: 1000, height: 700 }
+const rows = [{ name: 'Histone deacetylase 8', colors: ['#3366cc'] }]
+
+function input(o: Partial<ExportOptions>, sheet: Partial<SheetOptions> = {}, view = { scale: 10, pan: [0, 0] as [number, number] }): PlanInput {
+  const s = { ...DEFAULT_SHEET, ...sheet }
+  return { stage, view, box, sheet: s, options: { ...DEFAULT_EXPORT, ...o }, recipe, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 } }
+}
+
+describe('export plan', () => {
+  it('frames a fixed size at its own shape, centred, and makes exactly that many pixels', () => {
+    const plan = planSheet(input({ shape: 'fixed', unit: 'px', width: 1328, height: 531 }))
+    expect(plan.width).toBe(1328)
+    expect(plan.height).toBe(531)
+    expect(plan.rect.w / plan.rect.h).toBeCloseTo(1328 / 531, 6)
+    expect(plan.rect.x + plan.rect.w / 2).toBeCloseTo(stage.width / 2, 6)
+    expect(plan.rect.y + plan.rect.h / 2).toBeCloseTo(stage.height / 2, 6)
+  })
+
+  it('crops close round the molecule, with the marks inside, and sizes them for the paper', () => {
+    const plan = planSheet(input({ shape: 'molecule', unit: 'mm', width: 85, dpi: 600 }))
+    // The molecule's outline on the stage is 400 x 200 px, centred.
+    expect(plan.rect.x).toBeLessThan(300)
+    expect(plan.rect.x + plan.rect.w).toBeGreaterThan(700)
+    expect(plan.rect.y).toBeLessThan(250)
+    expect(plan.rect.y + plan.rect.h).toBeGreaterThan(450)
+    expect(plan.width).toBe(Math.round((85 / 25.4) * 600))
+    // A sheet px on the stage, enlarged to the file, is a sheet px of the print: the stage shows the export truly.
+    expect(plan.screenUnit * plan.zoom).toBeCloseTo(plan.unit, 2)
+    // And 12 sheet px of lettering are 7 pt on paper: 7/72 in at 600 dpi.
+    expect(12 * plan.unit).toBeCloseTo((7 / 72) * 600, 6)
+    expect(plan.problem).toBeNull()
+  })
+
+  it('draws the same marks on the stage as in the file, only larger', () => {
+    const v = { scale: 10, pan: [3, -2] as [number, number] }
+    const plan = planSheet(input({ shape: 'molecule', unit: 'mm', width: 120, dpi: 300 }, { titleBlock: true }, v))
+    const title: [string, string][] = [['Molecule', 'Test'], ['Drawn', '2026-12-08']]
+    const at = (w: number, h: number, ph: number, unit: number, scale: number) =>
+      overlayItems({ width: w, height: h, pictureHeight: ph, unit, sheet: { ...DEFAULT_SHEET, titleBlock: true }, legend: rows, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan } })
+    const screen = at(plan.rect.w, plan.rect.h, plan.picture.h, plan.screenUnit, v.scale)
+    const file = at(plan.width, plan.height, plan.pictureHeight, plan.unit, v.scale * plan.zoom)
+    expect(file.length).toBe(screen.length)
+    const pos = (it: Item) => (it.t === 'line' ? [it.x1, it.y1, it.x2, it.y2] : it.t === 'circle' ? [it.cx, it.cy, it.r] : [it.x, it.y])
+    screen.forEach((it, k) => pos(it).forEach((p, j) => expect(pos(file[k])[j]).toBeCloseTo(p * plan.zoom, -0.5)))
+  })
+
+  it('puts the scale bar over the legend when the legend leaves no room beside it', () => {
+    const wide = [{ name: 'A very long molecule name that fills most of a narrow column', colors: ['#000'] }]
+    const base = input({ shape: 'molecule', unit: 'mm', width: 85 })
+    expect(planSheet({ ...base, legend: legendSize(wide) }).stacked).toBe(true)
+    expect(planSheet({ ...base, legend: legendSize(rows), options: { ...base.options, width: 180 } }).stacked).toBe(false)
+  })
+
+  it('says so when a drawing set is too small for its views, rather than failing', () => {
+    const plan = planSheet(input({ shape: 'view', unit: 'mm', width: 12, dpi: 300 }, { layout: 'set', titleBlock: false }))
+    expect(plan.problem).toMatch(/too small for the drawing set/)
+  })
+
+  it('fits the molecule inside a fixed frame and a crop inside the stage', () => {
+    const fixed = input({ shape: 'fixed', unit: 'px', width: 1200, height: 1200 })
+    const f = fitView(fixed)
+    const plan = planSheet({ ...fixed, view: f })
+    const left = stage.width / 2 + (box.minX - f.pan[0]) * f.scale
+    const right = stage.width / 2 + (box.maxX - f.pan[0]) * f.scale
+    expect(left).toBeGreaterThan(plan.rect.x)
+    expect(right).toBeLessThan(plan.rect.x + plan.rect.w)
+    const crop = input({ shape: 'molecule', unit: 'mm', width: 85 })
+    const c = planSheet({ ...crop, view: fitView(crop) })
+    expect(c.rect.x).toBeGreaterThanOrEqual(0)
+    expect(c.rect.y).toBeGreaterThanOrEqual(0)
+    expect(c.rect.x + c.rect.w).toBeLessThanOrEqual(stage.width + 1e-6)
+    expect(c.rect.y + c.rect.h).toBeLessThanOrEqual(stage.height + 1e-6)
+  })
+})
+
+describe('uses and sizes', () => {
+  it('finds every size again from the options it sets', () => {
+    for (const p of SIZES) expect(sizeOf(chooseSize(p.id, DEFAULT_EXPORT))?.id).toBe(p.id)
+  })
+
+  it('sets the marks a use asks for', () => {
+    const asset = chooseUse('asset', DEFAULT_EXPORT, { ...DEFAULT_SHEET, titleBlock: true })
+    expect(asset.sheet).toMatchObject({ dimensions: false, scaleBar: false, legend: false, titleBlock: false })
+    expect(asset.options).toMatchObject({ transparent: true, shape: 'molecule' })
+    const sheet = chooseUse('sheet', DEFAULT_EXPORT, DEFAULT_SHEET)
+    expect(sheet.sheet.titleBlock).toBe(true)
+    // Every use sets every mark, so it looks the same after any other use.
+    for (const use of ['paper', 'abstract', 'asset', 'sheet'] as const) {
+      const after = chooseUse(use, DEFAULT_EXPORT, asset.sheet).sheet
+      const fresh = chooseUse(use, DEFAULT_EXPORT, { ...DEFAULT_SHEET, dimensions: true, scaleBar: true, legend: true, titleBlock: true }).sheet
+      expect(after).toEqual(fresh)
+    }
+  })
+})
+
+/** Reads back what encodeTiff writes: the tags, and the pixels through inflate and the predictor. */
+async function readTiff(bytes: Uint8Array) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  expect(String.fromCharCode(bytes[0], bytes[1])).toBe('II')
+  expect(v.getUint16(2, true)).toBe(42)
+  const ifd = v.getUint32(4, true)
+  const tags = new Map<number, { type: number; count: number; value: number }>()
+  for (let k = 0; k < v.getUint16(ifd, true); k++) {
+    const at = ifd + 2 + k * 12
+    const type = v.getUint16(at + 2, true)
+    tags.set(v.getUint16(at, true), { type, count: v.getUint32(at + 4, true), value: type === 3 ? v.getUint16(at + 8, true) : v.getUint32(at + 8, true) })
+  }
+  const rational = (tag: number) => {
+    const at = tags.get(tag)!.value
+    return v.getUint32(at, true) / v.getUint32(at + 4, true)
+  }
+  const width = tags.get(256)!.value
+  const height = tags.get(257)!.value
+  const spp = tags.get(277)!.value
+  const strip = bytes.subarray(tags.get(273)!.value, tags.get(273)!.value + tags.get(279)!.value)
+  const raw = new Uint8Array(await new Response(new Blob([strip as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer())
+  if (tags.get(317)?.value === 2) for (let y = 0; y < height; y++) for (let x = spp; x < width * spp; x++) raw[y * width * spp + x] = (raw[y * width * spp + x] + raw[y * width * spp + x - spp]) & 255
+  return { width, height, spp, raw, dpi: rational(282), compression: tags.get(259)!.value, alpha: tags.get(338)?.value }
+}
+
+describe('TIFF', () => {
+  const w = 7
+  const h = 5
+  const rgba = new Uint8ClampedArray(w * h * 4)
+  for (let i = 0; i < w * h; i++) rgba.set([(i * 37) & 255, (i * 91) & 255, (i * 13 + 200) & 255, i % 3 ? 255 : 128], i * 4)
+
+  it('writes RGB pixels back exactly, Deflate-compressed, with the dpi', async () => {
+    const t = await readTiff(await encodeTiff(rgba, w, h, 600, false))
+    expect([t.width, t.height, t.spp, t.compression, t.dpi]).toEqual([w, h, 3, 8, 600])
+    for (let i = 0; i < w * h; i++) expect([...t.raw.subarray(i * 3, i * 3 + 3)]).toEqual([...rgba.subarray(i * 4, i * 4 + 3)])
+  })
+
+  it('keeps the alpha of a cut-out as unassociated alpha', async () => {
+    const t = await readTiff(await encodeTiff(rgba, w, h, 300, true))
+    expect([t.spp, t.alpha, t.dpi]).toEqual([4, 2, 300])
+    expect([...t.raw]).toEqual([...rgba])
+  })
+
+  it('stores a dpi that is not a whole number as a fraction', async () => {
+    expect((await readTiff(await encodeTiff(rgba, w, h, 299.5, false))).dpi).toBeCloseTo(299.5, 6)
+  })
+})
+
+describe('project files with bad values', () => {
+  const file = (extra: object) => JSON.stringify({ schema: SCHEMA, version: 1, source: { kind: 'sample', id: '1CRN', name: '1CRN' }, ...extra })
+
+  it('keeps the default hues when the file has none', () => {
+    expect(parseProject(file({ appearance: { hues: [] } })).appearance.hues.length).toBeGreaterThan(0)
+  })
+
+  it('has no view (so the app fits the named one) when the turn is not four numbers', () => {
+    expect(parseProject(file({ view: { rotation: [1, 0], pan: [0, 0], scale: 5 } })).view).toBeUndefined()
+    expect(parseProject(file({})).view).toBeUndefined()
+  })
+
+  it('makes a saved turn a unit quaternion', () => {
+    const q = parseProject(file({ view: { rotation: [0, 0, 0, 2], pan: [1, 2], scale: 5 } })).view!.rotation
+    expect(q).toEqual([0, 0, 0, 1])
+  })
+
+  it('drops unknown choices and hues that are not numbers', () => {
+    const p = parseProject(file({ sheet: { layout: 'grid' }, appearance: { colorBy: 'rainbow', hueOverrides: { A: 'red', B: 40 } }, recipe: { lines: 'crayon' }, export: { format: 'gif', shape: 'oval' } }))
+    expect(p.sheet.layout).toBe('single')
+    expect(p.appearance.colorBy).toBe('molecule')
+    expect(p.appearance.hueOverrides).toEqual({ B: 40 })
+    expect(p.recipe.lines).toBe('drawing')
+    expect([p.export.format, p.export.shape]).toEqual([DEFAULT_EXPORT.format, DEFAULT_EXPORT.shape])
+  })
+})
+
+describe('scale bar labels', () => {
+  const labels = (width: number, scale: number) =>
+    sheetMarks({ minX: 0, maxX: 0, minY: 0, maxY: 0 }, { scale, pan: [0, 0] }, width, 300, { dimensions: false, scaleBar: true, lengthUnit: 'A', unit: 1 })
+      .filter((m) => m.kind === 'text')
+      .map((m) => (m.kind === 'text' ? m.text : ''))
+
+  it('gives 0, half and the length where the bar is long enough for three', () => {
+    expect(labels(1000, 4)).toEqual(['0', '25', '50 Å'])
+  })
+
+  it('leaves the half way label out where it would run into the others', () => {
+    // A 20 Å bar 40 px long: "10" would sit between "0" and "20 Å" with no room.
+    expect(labels(200, 2)).toEqual(['0', '20 Å'])
+  })
+})

@@ -9,11 +9,12 @@ import type { ViewState } from './render/renderer'
 import { countSpheres, describeMolecule, describeSphere, extents, legendRows, type MoleculeInfo } from './app/model'
 import { downloadEntry, SAMPLES, sampleUrl } from './app/samples'
 import { parseInWorker } from './worker/client'
-import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, serializeProject, type ExportOptions, type Project, type SheetOptions, type Source, type ViewName } from './lib/project'
-import { exportSheet, sheetSize } from './lib/exportSheet'
-import { layoutSet } from './lib/drawingSet'
+import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, serializeProject, type ExportOptions, type OpenedProject, type Project, type SheetOptions, type Source, type ViewName } from './lib/project'
+import { exportScale, exportSheet, fileType, planExport } from './lib/exportSheet'
+import { chooseSize, chooseUse } from './lib/exportPresets'
 import { rotationRows } from './lib/marks'
-import { drawingScale, formatScale } from './lib/units'
+import type { Purpose } from './lib/project'
+import { scaleLabel, type TitleInfo } from './lib/sheetLayout'
 import { Viewport, type ViewportHandle } from './components/Viewport'
 import { MoleculePanel } from './components/MoleculePanel'
 import { LookPanel } from './components/LookPanel'
@@ -188,7 +189,8 @@ export default function App() {
   }, [frame])
 
   /** Reads a molecule file in the worker and shows it. */
-  const openMolecule = useCallback(async (bytes: ArrayBuffer, name: string, source: Source, then: Pending, keep?: Partial<Project>) => {
+  /** Reads a molecule file in the worker and shows it; says whether it opened. */
+  const openMolecule = useCallback(async (bytes: ArrayBuffer, name: string, source: Source, then: Pending, keep?: Partial<Project>): Promise<boolean> => {
     setBusy('file read')
     setStatus({ text: `Reading ${name}…`, tone: 'info' })
     try {
@@ -220,8 +222,10 @@ export default function App() {
         text: `Opened ${s.id || name}: ${s.atomCount.toLocaleString()} atoms in ${mol.chains.length} chain${mol.chains.length === 1 ? '' : 's'}.${extra}`,
         tone: s.warnings.length ? 'warn' : 'info',
       })
+      return true
     } catch (e) {
       setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)} The drawing you had is still here.`, tone: 'warn' })
+      return false
     } finally {
       setBusy(null)
     }
@@ -275,7 +279,7 @@ export default function App() {
 
   const openProject = useCallback(
     async (text: string, name: string) => {
-      let p: Project
+      let p: OpenedProject
       try {
         p = parseProject(text)
       } catch (e) {
@@ -302,8 +306,8 @@ export default function App() {
         setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
         return
       }
-      await openMolecule(bytes, fileName, p.source, { viewName: p.viewName, view: p.view }, p)
-      setStatus({ text: `Opened the project ${name}.`, tone: 'info' })
+      // A project whose molecule fails to open keeps the reason on screen, and the drawing that was there.
+      if (await openMolecule(bytes, fileName, p.source, { viewName: p.viewName, view: p.view }, p)) setStatus({ text: `Opened the project ${name}.`, tone: 'info' })
     },
     [fetchEntry, openMolecule],
   )
@@ -373,16 +377,26 @@ export default function App() {
     setExportOptions((o) => change(o))
     setDirty(true)
   }, [])
+  /** A use sets the export's size and file, and the marks, together. */
+  const chooseExportUse = useCallback(
+    (use: Purpose) => {
+      const next = chooseUse(use, exportOptions, sheet)
+      setExportOptions(next.options)
+      setSheet(next.sheet)
+      setDirty(true)
+    },
+    [exportOptions, sheet],
+  )
+  const chooseExportSize = useCallback((id: string) => updateExport((o) => chooseSize(id, o)), [updateExport])
 
-  const size = useMemo(() => sheetSize(frame, sheet, exportOptions, recipe), [frame, sheet, exportOptions, recipe])
-  const exportPxPerA = useMemo(() => {
-    if (!list || !axes) return 0
-    if (sheet.layout === 'set') return layoutSet(list.position, list.radius, list.count, axes, size.width, size.pictureHeight, size.unit).scale
-    return view.scale * size.zoom
-  }, [list, axes, sheet.layout, size, view.scale])
-  const scaleText = exportOptions.unit === 'px' ? `${exportPxPerA.toFixed(1)} px/Å` : formatScale(drawingScale(exportPxPerA, exportOptions.dpi))
+  /** The export as the stage frames it: its size, crop and marks. */
+  const plan = useMemo(() => (list ? planExport({ list, recipe, view, stage: frame, sheet, options: exportOptions, legend }) : null), [list, recipe, view, frame, sheet, exportOptions, legend])
+  const exportPxPerA = plan && list && axes ? exportScale(plan, view, sheet, list, axes) : 0
+  const scaleText = scaleLabel(exportPxPerA, exportOptions)
   const title = info?.title ?? 'No molecule open'
   const viewTitle = sheet.layout === 'set' ? 'Drawing set' : VIEW_NAME[viewName]
+  const titleInfo = useMemo<TitleInfo>(() => ({ molecule: info?.title ?? '', id: structure?.id ?? '', view: viewTitle }), [info, structure, viewTitle])
+  const problem = plan?.problem ?? null
 
   /** Asks where to save first (while the click still counts as the user's), then makes the file. */
   const save = useCallback(async (make: () => Promise<{ blob: Blob; filename: string }>, suggested: string, mime: string, ext: string) => {
@@ -417,49 +431,46 @@ export default function App() {
 
   const doExport = useCallback(async () => {
     const r = viewport.current?.renderer()
-    if (!r || !list || !axes || !doc || size.problem || exporting !== null) return
+    if (!r || !list || !axes || !doc || problem || exporting !== null) return
     setStatus(null)
     const o = exportOptions
-    // The local date, as the drawing's date: toISOString would give tomorrow's in the evening west of Greenwich.
-    const now = new Date()
-    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const { mime, ext } = fileType(o)
+    let made: { width: number; height: number } | null = null
     try {
       setExporting(0)
       const savedAs = await save(
-        () =>
-          exportSheet({
+        async () => {
+          // The view and stage as they are now, not as last reported: the export is what the stage shows.
+          const out = await exportSheet({
             renderer: r,
             list,
             axes,
             recipe,
             view: viewport.current!.getView(),
-            frame: viewport.current!.frame(),
+            stage: viewport.current!.frame(),
             sheet,
             options: o,
             legend,
-            title: [
-              ['Molecule', doc.info.title],
-              ['PDB ID', doc.structure.id || '–'],
-              ['View', viewTitle],
-              ['Scale', scaleText],
-              ['Drawn', date],
-              ['Molecule Studio', `After D. S. Goodsell`],
-            ],
+            title: titleInfo,
             name: baseName,
-            onProgress: (s) => setExporting(s),
-          }),
-        `${baseName}.${o.format}`,
-        o.format === 'png' ? 'image/png' : 'image/svg+xml',
-        o.format,
+            onProgress: (share) => setExporting(share),
+          })
+          made = out.plan
+          return out
+        },
+        `${baseName}.${ext}`,
+        mime,
+        ext,
       )
-      if (savedAs) setStatus({ text: `Exported ${savedAs}: ${size.width.toLocaleString()} × ${size.height.toLocaleString()} px${o.unit === 'px' ? '' : ` at ${o.dpi} dpi`}.`, tone: 'info' })
+      const m = made as { width: number; height: number } | null
+      if (savedAs && m) setStatus({ text: `Exported ${savedAs}: ${m.width.toLocaleString()} × ${m.height.toLocaleString()} px at ${o.dpi} dpi.`, tone: 'info' })
     } catch (e) {
       setStatus({ text: `The export didn’t finish. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
     } finally {
       setExporting(null)
       viewport.current?.redraw()
     }
-  }, [list, axes, doc, size, exporting, exportOptions, save, recipe, sheet, legend, viewTitle, scaleText, baseName])
+  }, [list, axes, doc, problem, exporting, exportOptions, save, recipe, sheet, legend, titleInfo, baseName])
 
   const saveProject = useCallback(async () => {
     if (!doc || !viewport.current) return
@@ -656,7 +667,14 @@ export default function App() {
             <Button tip="Save the molecule and every setting as a project file." keyHint="⌘S" disabled={!doc} disabledTip="Open a molecule first." onClick={() => void saveProject()}>
               Save
             </Button>
-            <Button primary tip={`Export the drawing as ${exportOptions.format.toUpperCase()} at ${size.width.toLocaleString()} × ${size.height.toLocaleString()} px. Change the size in the Sheet tab.`} keyHint="⌘E" disabled={!doc || !!size.problem || exporting !== null} disabledTip={!doc ? 'Open a molecule first.' : (size.problem ?? 'Exporting…')} onClick={() => void doExport()}>
+            <Button
+              primary
+              tip={plan ? `Export what the frame shows as ${exportOptions.format.toUpperCase()}, ${plan.width.toLocaleString()} × ${plan.height.toLocaleString()} px. Choose what it’s for in the Sheet tab.` : 'Export the drawing.'}
+              keyHint="⌘E"
+              disabled={!doc || !!problem || exporting !== null}
+              disabledTip={!doc ? 'Open a molecule first.' : (problem ?? 'Exporting…')}
+              onClick={() => void doExport()}
+            >
               Export
             </Button>
             <Button tip="Shortcuts and help." keyHint="?" label="Help" onClick={() => setDialog('help')}>
@@ -673,7 +691,9 @@ export default function App() {
               recipe={recipe}
               axes={axes}
               sheet={sheet}
+              options={exportOptions}
               legend={legend}
+              title={titleInfo}
               describe={describe}
               onViewChange={onViewChange}
               onOpenView={(v) => showView(v)}
@@ -759,7 +779,9 @@ export default function App() {
                   updateSheet={updateSheet}
                   options={exportOptions}
                   updateOptions={updateExport}
-                  size={size}
+                  onUse={chooseExportUse}
+                  onSize={chooseExportSize}
+                  plan={plan}
                   exporting={exporting}
                   canExport={!!doc}
                   onExport={() => void doExport()}

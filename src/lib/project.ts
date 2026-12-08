@@ -21,13 +21,28 @@ export interface SheetOptions {
   lengthUnit: 'A' | 'nm'
 }
 
+/** What an export is for. Choosing one sets the size, file and marks to suit; any of them can be changed after. */
+export type Purpose = 'paper' | 'abstract' | 'asset' | 'sheet'
+
+/** The export's shape: the whole stage, a fixed width and height, or cropped close round the molecule and its marks. */
+export type Shape = 'view' | 'fixed' | 'molecule'
+
 export interface ExportOptions {
-  format: 'png' | 'svg'
+  purpose: Purpose
+  format: 'png' | 'tiff' | 'svg'
+  shape: Shape
   unit: Unit
-  /** Width in `unit`; the height follows the view's shape. */
+  /** Width in `unit`. */
   width: number
+  /** Height in `unit`, for the fixed shape; the other shapes set their own. */
+  height: number
+  /** Dots per inch: sets the pixels of a print size, and is saved in the file for layout programs. */
   dpi: number
   transparent: boolean
+  /** SVG only: the molecule as four pictures (colour, shadow, depth fade, lines) on their own layers. */
+  layers: boolean
+  /** Prints only: the size of the lettering in points; the marks grow and shrink with it. Screens follow the picture. */
+  lettering: number
   /** Inside line weight on paper in mm, or 'view' to scale the lines with the picture, as on screen. */
   lineWeight: 'view' | number
 }
@@ -51,8 +66,20 @@ export interface Project {
   export: ExportOptions
 }
 
-export const DEFAULT_SHEET: SheetOptions = { layout: 'single', dimensions: true, scaleBar: true, legend: true, titleBlock: true, lengthUnit: 'A' }
-export const DEFAULT_EXPORT: ExportOptions = { format: 'png', unit: 'mm', width: 180, dpi: 300, transparent: false, lineWeight: 'view' }
+export const DEFAULT_SHEET: SheetOptions = { layout: 'single', dimensions: true, scaleBar: true, legend: true, titleBlock: false, lengthUnit: 'A' }
+export const DEFAULT_EXPORT: ExportOptions = {
+  purpose: 'paper',
+  format: 'tiff',
+  shape: 'molecule',
+  unit: 'mm',
+  width: 85,
+  height: 60,
+  dpi: 600,
+  transparent: false,
+  layers: false,
+  lettering: 7,
+  lineWeight: 'view',
+}
 
 export function defaultProject(source: Source): Project {
   return {
@@ -73,7 +100,10 @@ export function serializeProject(p: Project, appVersion: string): string {
   return JSON.stringify({ schema: SCHEMA, version: VERSION, app: appVersion, saved: new Date().toISOString(), ...p }, null, 1)
 }
 
-export function parseProject(text: string): Project {
+/** A project as read from a file. A file without a view has none, so the app fits its named view. */
+export type OpenedProject = Omit<Project, 'view'> & { view?: ViewState }
+
+export function parseProject(text: string): OpenedProject {
   let raw: unknown
   try {
     raw = JSON.parse(text)
@@ -97,18 +127,38 @@ export function parseProject(text: string): Project {
   const base = defaultProject({ kind: source.kind as Source['kind'], id: source.id, name: typeof source.name === 'string' ? source.name : source.id })
   if (source.kind === 'file') base.source.text = source.text as string
   const presetIds = [...Object.keys(PRESETS), 'custom']
-  const view = merge(base.view, raw.view)
-  if (!view.rotation.every(Number.isFinite) || Math.hypot(...view.rotation) < 1e-6) view.rotation = [0, 0, 0, 1]
-  if (!(view.scale > 0)) view.scale = 10
+  const appearance = merge(base.appearance, raw.appearance)
+  appearance.colorBy = oneOf(appearance.colorBy, ['molecule', 'chain', 'single', 'element'], base.appearance.colorBy)
+  const recipe = merge(base.recipe, raw.recipe)
+  recipe.lines = oneOf(recipe.lines, ['drawing', 'illustrate'], base.recipe.lines)
+  recipe.drawing.detail = oneOf(recipe.drawing.detail, ['atoms', 'residues', 'chains'], base.recipe.drawing.detail)
+  const sheet = merge(base.sheet, raw.sheet)
+  sheet.layout = oneOf(sheet.layout, ['single', 'set'], base.sheet.layout)
+  sheet.lengthUnit = oneOf(sheet.lengthUnit, ['A', 'nm'], base.sheet.lengthUnit)
   return {
     source: base.source,
-    appearance: merge(base.appearance, raw.appearance),
+    appearance,
     preset: presetIds.includes(raw.preset as string) ? (raw.preset as Project['preset']) : 'custom',
-    recipe: merge(base.recipe, raw.recipe),
-    view,
+    recipe,
+    view: readView(raw.view),
     viewName: ['front', 'side', 'top', 'axo', 'ligand', 'free'].includes(raw.viewName as string) ? (raw.viewName as ViewName) : 'free',
-    sheet: merge(base.sheet, raw.sheet),
+    sheet,
     export: exportOptions(base.export, raw.export),
+  }
+}
+
+/** A saved view: a turn (four numbers, made a unit quaternion), a pan (two) and a scale above 0; else none. */
+function readView(value: unknown): ViewState | undefined {
+  if (!isObject(value)) return undefined
+  const { rotation: q, pan, scale } = value
+  if (!Array.isArray(q) || q.length !== 4 || !q.every((v) => typeof v === 'number' && Number.isFinite(v))) return undefined
+  const length = Math.hypot(...q)
+  if (length < 1e-6) return undefined
+  const ok = Array.isArray(pan) && pan.length === 2 && pan.every((v) => typeof v === 'number' && Number.isFinite(v))
+  return {
+    rotation: q.map((v) => v / length) as ViewState['rotation'],
+    pan: ok ? (pan as [number, number]) : [0, 0],
+    scale: typeof scale === 'number' && scale > 0 && Number.isFinite(scale) ? scale : 10,
   }
 }
 
@@ -117,11 +167,19 @@ function exportOptions(defaults: ExportOptions, value: unknown): ExportOptions {
   const out = merge(defaults, value)
   const lw = isObject(value) ? value.lineWeight : undefined
   out.lineWeight = typeof lw === 'number' && lw > 0 && lw < 5 ? lw : 'view'
-  if (!['png', 'svg'].includes(out.format)) out.format = defaults.format
-  if (!['px', 'mm', 'in'].includes(out.unit)) out.unit = defaults.unit
+  out.purpose = oneOf(out.purpose, ['paper', 'abstract', 'asset', 'sheet'], defaults.purpose)
+  out.format = oneOf(out.format, ['png', 'tiff', 'svg'], defaults.format)
+  out.shape = oneOf(out.shape, ['view', 'fixed', 'molecule'], defaults.shape)
+  out.unit = oneOf(out.unit, ['px', 'mm', 'in'], defaults.unit)
   if (!(out.width > 0)) out.width = defaults.width
+  if (!(out.height > 0)) out.height = defaults.height
+  if (!(out.lettering >= 4 && out.lettering <= 36)) out.lettering = defaults.lettering
   if (!(out.dpi >= 36 && out.dpi <= 2400)) out.dpi = defaults.dpi
   return out
+}
+
+function oneOf<T extends string>(value: T, allowed: T[], fallback: T): T {
+  return allowed.includes(value) ? value : fallback
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -138,14 +196,15 @@ export function merge<T>(defaults: T, value: unknown): T {
     if (!Array.isArray(value)) return structuredClone(defaults)
     const sample = defaults[0]
     if (sample === undefined) return value.filter((v) => typeof v === 'string' || typeof v === 'number') as T
-    return (value.every((v) => typeof v === typeof sample) ? value.slice() : structuredClone(defaults)) as T
+    // A list the defaults fill (hues) is never taken empty.
+    return (value.length && value.every((v) => typeof v === typeof sample) ? value.slice() : structuredClone(defaults)) as T
   }
   if (isObject(defaults)) {
     if (!isObject(value)) return structuredClone(defaults)
     const out: Record<string, unknown> = {}
     for (const k of Object.keys(defaults)) out[k] = merge((defaults as Record<string, unknown>)[k], value[k])
-    // Maps keyed by the user (hue overrides) keep their own keys.
-    if (!Object.keys(defaults).length) for (const [k, v] of Object.entries(value)) if (typeof v === 'number' || typeof v === 'string') out[k] = v
+    // Maps keyed by the user (hue overrides, in degrees) keep their own keys, with numbers only.
+    if (!Object.keys(defaults).length) for (const [k, v] of Object.entries(value)) if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
     return out as T
   }
   if (typeof defaults === 'number') return (typeof value === 'number' && Number.isFinite(value) ? value : defaults) as T

@@ -1,6 +1,6 @@
 // Reads the fixed-column PDB format (wwPDB format 3.3). Keeps the first model of an ensemble and the first
 // alternate location of each atom, reads biological assemblies (REMARK 350) and molecule names (COMPND).
-import { StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
+import { AltFilter, StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
 
 export class ParseError extends Error {}
 
@@ -12,9 +12,8 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   const titleParts: string[] = []
   let modelCount = 0
   let inFirstModel = true
-  let skippedAlt = 0
   let badLines = 0
-  const seen = new Set<string>()
+  const alts = new AltFilter()
   const polymerHet = new Set<string>(['MSE'])
 
   // COMPND: MOL_ID: 1; MOLECULE: HEMOGLOBIN (DEOXY) (ALPHA CHAIN); CHAIN: A, C;
@@ -50,17 +49,10 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
       const chainId = line[21] ?? ' '
       const resSeq = parseInt(line.slice(22, 26), 10) || 0
       const iCode = line[26] ?? ' '
-      if (alt !== ' ') {
-        // Keep the first alternate location of each atom, whatever letter the file uses.
-        const key = `${chainId}|${resSeq}|${iCode}|${atomName}`
-        if (seen.has(key)) {
-          skippedAlt++
-          continue
-        }
-        seen.add(key)
-      }
+      // The first alternate location of each residue, whatever letter the file uses.
+      if (!alts.keep(`${chainId}|${resSeq}|${iCode}`, alt.trim())) continue
       const element = elementOf(line.slice(76, 78), rawName, rec === 'HETATM')
-      b.add(x, y, z, element, atomName, resName, resSeq, chainId, rec === 'HETATM')
+      b.add(x, y, z, element, atomName, resName, resSeq, chainId, rec === 'HETATM', iCode)
     } else if (rec === 'MODEL ') {
       modelCount++
       inFirstModel = modelCount === 1
@@ -119,7 +111,8 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   if (b.count === 0) {
     throw new ParseError('This file has no atoms. A PDB file lists them on lines that start with ATOM or HETATM.')
   }
-  if (skippedAlt) notes.push(`${seen.size.toLocaleString('en-US')} atoms have alternate positions; the first of each is drawn.`)
+  const altNote = alts.note()
+  if (altNote) notes.push(altNote)
   if (modelCount > 1) notes.push(`Drawing model 1 of ${modelCount}.`)
   if (badLines) warnings.push(`Skipped ${badLines} atom lines with unreadable coordinates.`)
 
