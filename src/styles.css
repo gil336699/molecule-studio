@@ -80,6 +80,7 @@ button, input, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
 .mono { font-family: var(--mono); font-size: var(--step--1); letter-spacing: 0.02em; }
 .muted { color: var(--ink-2); }
+.panel-hint { margin: 0; font-size: var(--step--1); line-height: 1.35; color: var(--ink-2); }
 .red { color: var(--red); }
 [hidden] { display: none !important; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -327,3 +328,18 @@ input.color { width: 44px; height: var(--target); border: var(--rule) solid var(
 .frame-marks .crop line { stroke: var(--mat-ink); stroke-width: 1px; }
 .frame-marks .frame-label { font: 10px var(--mono); fill: var(--mat-ink-2); letter-spacing: 0.02em; }
 .summary { margin: 6px 0 0; font-size: var(--step--1); color: var(--ink-2); overflow-wrap: anywhere; }
+
+/* highlights: residues picked out, each with its colour, callout text and actions */
+.stage[data-picking] canvas, .stage[data-picking] canvas:active { cursor: crosshair; }
+.add-residue { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.highlights { list-style: none; margin: 8px 0; padding: 0; border-top: var(--rule) solid var(--line); }
+.highlights li {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; grid-template-areas: "sw name face drop" ". text text callout";
+  gap: 4px 8px; align-items: center; padding: 6px 0; border-bottom: var(--rule) solid var(--line); font-size: var(--step-ui);
+}
+.highlights .hue { grid-area: sw; }
+.highlights .hl-name { grid-area: name; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.highlights .field { grid-area: text; min-width: 0; }
+.highlights .check { grid-area: callout; }
+.highlights li > .btn:nth-last-child(2) { grid-area: face; }
+.highlights li > .btn:last-child { grid-area: drop; justify-self: end; min-width: 28px; }

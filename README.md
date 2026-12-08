@@ -1,6 +1,6 @@
 # Molecule Studio
 
-Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights. You can add redline dimensions, a scale bar, a legend and a title block. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
+Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
 
 **Live: https://gil336699.github.io/molecule-studio/**
 
@@ -9,6 +9,10 @@ Draw any molecule from the Protein Data Bank as a technical illustration in your
 | Paper figure, 85 mm at 600 dpi | Drawing sheet, A4 with the drawing set |
 | --- | --- |
 | ![1T64 exported as a one-column TIFF](docs/paper-figure.png) | ![1T64 as an A4 drawing set with title block](docs/drawing-set.png) |
+
+![HDAC8 (1T64) facing its inhibitor, with the zinc ligands Asp178, His180 and Asp267 and Tyr306 called out and the rest muted](docs/callouts.png)
+
+*HDAC8 (1T64) facing trichostatin A. Notes name the residues that hold the active-site zinc (Asp178, His180, Asp267) and Tyr306; dashed leaders go to residues covered by others, and the rest of the molecule is muted.*
 
 ## Run
 
@@ -33,7 +37,7 @@ The page is a drawing sheet in the style of gil336699.github.io:
 - **The drawing**: the molecule in the drawing space. When the export isn't the whole stage, its frame is shown with crop marks and its size, and what lies outside is veiled. The marks inside it are drawn at their real size against the molecule.
 - **View strip** under the drawing: the view's number and name, the molecule's size along its own axes, the views (Front, Side, Top, Axo, Ligand), the drawing set, and Fit.
 - **Panel** to the right, in three tabs:
-  - **Molecule**: open a sample, fetch an entry by PDB ID or open a file; show or hide parts; colour; biological assembly.
+  - **Molecule**: open a sample, fetch an entry by PDB ID or open a file; show or hide parts; colour; biological assembly; highlighted residues and their callouts.
   - **Look**: style presets, lines, shadows and colour.
   - **Sheet**: what the export is for, its size, the layout, the marks on the drawing, and the file.
 
@@ -44,6 +48,7 @@ The panel ends in a title block with the PDB ID (linked to RCSB), the atom count
 - Every control has a tooltip that says what it does and gives its shortcut. Controls that can't be used say why.
 - The first visit opens a three-step quick start. **?** (or the ? key) lists every shortcut and the credits.
 - Hovering over the molecule names the atom under the pointer: residue, number and insertion code, atom, chain and molecule.
+- Adding a residue by number says when the file has no such residue, and that the numbers are the file's own, which can differ from UniProt's.
 - Opening or exporting reports in the title strip. Routine messages fade. Problems stay until the next action, and their advice fits the numbers (for example: "That's 18 000 × 12 000 px; browsers can't save images over 16384 px a side").
 - Before anything replaces unsaved work, the app asks in its own dialog. Leaving the page with unsaved changes asks too.
 
@@ -54,9 +59,13 @@ The panel ends in a title block with the PDB ID (linked to RCSB), the atom count
    - Type a PDB ID (such as 4HHB) and press Fetch: it downloads the entry's mmCIF from RCSB.
    - Or open, or drop, a `.pdb`, `.ent`, `.cif` or `.mmcif` file, gzipped or not.
 2. **Turn it to the view you want.** Drag to turn it, press 1 to 4 for the principal views, or 5 to face the ligand.
-3. **Choose what the lines emphasise** (Look): every atom, each residue, or each chain. The outline stays heaviest, as in a technical drawing.
-4. **Choose what the export is for** (Sheet). Each use sets the size, the file and the marks; you can change any of them after.
-5. **Export** (⌘E). Save the project (⌘S) to open the same drawing again later. The project keeps the molecule file inside it when it came from your computer.
+3. **Point out residues** (Molecule › Highlights), if the figure is about some of them.
+   - Press **Pick on the drawing** and click residues (click one again to drop it; Esc stops), or choose a chain, type a residue number and press Add.
+   - Give a callout its own text (such as "catalytic Tyr306"), and press **Face** to turn the residue toward you.
+   - Choose Note, Balloon or Label, and tick **Mute the rest** to pale everything else.
+4. **Choose what the lines emphasise** (Look): every atom, each residue, or each chain. The outline stays heaviest, as in a technical drawing.
+5. **Choose what the export is for** (Sheet). Each use sets the size, the file and the marks; you can change any of them after.
+6. **Export** (⌘E). Save the project (⌘S) to open the same drawing again later. The project keeps the molecule file inside it when it came from your computer.
 
 ## Feature reference
 
@@ -77,13 +86,32 @@ The sources for these specs, checked on 2026-12-07:
 
 Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lettering (6 pt at least), and Science 57, 121 and 184 mm. The presets suit most journals, but check yours.
 
+### Highlights and callouts
+
+A highlighted residue is drawn in a strong colour of its own (saturation 0.85, against the chains' pastels), its carbons paler as everywhere else. **Mute the rest** mixes every other atom 70 % of the way to white, in the legend too. Each highlight can have a callout:
+
+| Callout | On the drawing | In the legend |
+| --- | --- | --- |
+| Note (the default) | A leader from a dot on the residue, at a slant, to a short level shoulder and the residue's name, in a column beside the molecule | Not repeated |
+| Balloon | A leader to a numbered circle beside the molecule | The number, colour and name |
+| Label | The name over the residue, with a white halo; no leader | Not repeated |
+
+A highlight without a callout is named in the legend. The callouts follow technical drawing practice, with a few choices of the app's own:
+
+- **Leaders.** A leader that ends on a surface ends in a dot, as [ISO 128-2](https://standards.iteh.ai/catalog/standards/iso/ed38e2d0-844f-4eb5-97a9-8770b7a9acd6/iso-128-2-2022) gives for leader lines, five line widths across, the size [ISO 128-22:1999](https://standards.iteh.ai/catalog/standards/iso/225fb29c-8da9-432d-a5b9-9cfc021ac313/iso-128-22-1999) gave. Leaders are aimed at about 27° away from the molecule's middle, the app's choice; ISO asks only for more than 15° to the lines they meet. They end in a short level shoulder (ISO's reference line; here 10 line widths) with the name after it, and have a thin white casing so they read over the outlines.
+- **Hidden residues.** A residue whose nearest atoms are all covered by others gets a dashed leader. This is the app's own sign, borrowed from hidden edges; ISO leaders are always continuous. The leader points at the nearest of its atoms that nothing covers, else the nearest.
+- **Room.** Notes stand a line apart in a column on the side nearer their residue, the right-hand column beyond the height dimension. A crop keeps room for them, a fixed frame (an abstract, a slide) fits the molecule beside them, and the stage refits a crop that outgrows it.
+- **Residue names and numbers** are the file's own (author numbering): "Tyr306" for an amino acid, "dA5" for a deoxynucleotide, and others as the file writes them ("SEP3"). The numbers can differ from UniProt's, for example when a tag or a mature chain shifts the count. The file's DBREF record (mmCIF `_struct_ref_seq`) pairs its numbers with UniProt's, and SEQADV (`_struct_ref_seq_dif`) lists single changes, such as engineered mutations and tags, with both numbers.
+- **Face** turns the molecule so the residue's middle faces you, and names the view after the callout ("Facing catalytic Tyr306").
+- **The drawing set** draws no callouts: its legend names every highlighted residue instead. A legend too long for the top-right view moves to a band under the four views, and the Sheet tab says when that leaves the views small.
+
 ### Files
 
 | Format | What it holds |
 | --- | --- |
 | PNG | The framed drawing, with its resolution in a pHYs chunk so layout programs place it at its size. |
 | TIFF | The same, compressed without loss (Deflate with the horizontal predictor), RGB, or RGBA for cut-outs, with its resolution. |
-| SVG | Each kind of mark (dimensions, scale bar, legend, view titles, title block) as vector lines and text on its own Inkscape, Illustrator or Affinity layer, over the molecule picture. Prints carry their size in mm or in. |
+| SVG | Each kind of mark (dimensions, callouts, scale bar, legend, view titles, title block) as vector lines and text on its own Inkscape, Illustrator or Affinity layer, over the molecule picture. Dashed leaders use `stroke-dasharray` and label halos use `paint-order`. Prints carry their size in mm or in. |
 | SVG, molecule in layers | The molecule as four pictures on their own layers: flat colour, shadow (black, its opacity the darkening), depth fade and lines. Stacked with normal blending they give the drawing back: on average within 0.24 of a level in 255, measured on 1T64. |
 | Project (`.molecule.json`) | The molecule (by sample, PDB ID, or the file itself), every look, sheet and export setting, and the view. Old project files open with today's defaults for anything new. Bad values are dropped, and a file that can't be opened says why. |
 
@@ -105,6 +133,7 @@ Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lett
 | | Parts | A row per molecule (or per chain): show, colour, name. Ligands, ions, water and hydrogens |
 | | Colours | By molecule, chain, one colour or element; single hue; reset colours |
 | | Biological assembly | The atoms as written, or an assembly the file defines, such as a 60-copy virus shell |
+| | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
 | Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed) |
 | | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline |
 | | Shadows | On or off, darkest, reach |
@@ -122,6 +151,8 @@ Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lett
 | Shift-drag, right-drag, two fingers | Move it |
 | Scroll, pinch | Zoom about the pointer |
 | Double-click | Fit it in the frame |
+| Click, while picking residues | Highlight the residue, or drop it |
+| Esc | Stop picking residues |
 | ← → ↑ ↓ | Turn by 10° |
 | Shift ← → ↑ ↓ | Move |
 | + − | Zoom |
@@ -147,6 +178,7 @@ Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lett
     - The Illustrate model reimplements its contour, subunit and residue outlines.
   - **Compose.** Flat colour, shadow and depth fade, then ink. The result is averaged down by area.
 - **One plan for screen and file.** One function plans the export: its frame on the stage, its pixel size, and the size of a sheet unit on screen and in the file. The overlay (dimensions, scale bar, legend, view titles, title block) is one list of items. The stage draws it as SVG; the export paints it on a canvas for PNG and TIFF, or writes it as SVG. The stage shows the export truly, lettering size included.
+- **Callouts.** For each highlighted residue the app turns its atoms into the view and takes the nearest one whose front is not under another atom's sphere at that point (checking the nearest 12). The leader's end, the residue's top for a label, and the side for its note come from there; the notes are then spaced a line apart within the molecule's height. On the 60-copy virus shell (94,620 spheres) five callouts take 6 ms.
 - **Exports.** Exports are rendered in tiles with a margin as wide as the shadows reach, supersampled 2×. While a picture is being made, the engine holds any change from the screen (a drag, a new look, a new molecule) until it is done, so every tile shows the same drawing.
 
 **An honest note on its limits.** This is a reimplementation of Illustrate's method, not Illustrate's code. On the HDAC8 picture the share of outline pixels was 5.0 % here against 5.5 % in the reference. The colour rule and the default shadow, saturation and outline settings were measured on one picture in Goodsell's style: the HDAC plate of PDB-101 Molecule of the Month 285, drawn by Damanski, Munguía Salazar, Shah and Snape with Goodsell and Burley (2023). It gives one hue per molecule, carbon paler. Illustrate's own examples use other values (darker shadows, for one), and illustrators pick colours by hand for each picture, so treat the presets as a start.
@@ -174,7 +206,12 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
 - **Occupancy.** Atoms are drawn whatever their occupancy, as the first alternate position of each residue. Atoms modelled at zero occupancy (often lysine side chains) are drawn like the rest, and parts modelled at half occupancy can overlap once an assembly is built: in 1A34 the RNA, modelled as two half-occupancy strands on each site, is drawn twice.
 - **Counts.** The molecule panel counts water as atoms, not molecules.
 - **Names.** Ligand names come from the file and are used in the legend when they are short; ions keep their element symbols. In a figure for a paper, check the legend against the paper: 1T64's sodium sites are monovalent-cation sites where potassium activates the enzyme ([Gantt et al. 2010](https://pmc.ncbi.nlm.nih.gov/articles/PMC2825397/)), so label them as modelled.
-- **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop.
+- **Callouts.**
+  - A residue counts as hidden when the middle of each of its nearest atoms is covered; an atom covered only at its edge counts as seen.
+  - Leaders are not routed round each other: many callouts to residues close together can fan out from nearly one point, and leaders to the right-hand column cross the height dimension. ISO 128-22 asks that leaders not cross other leaders or dimension values, so check a crowded figure, or turn the dimensions off.
+  - In an assembly every copy of a residue is coloured, but each highlight has one callout, to the nearest copy in view.
+  - Callouts are drawn on single views only.
+- **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop, including the dashed leaders and label halos.
 
 ## Development
 
@@ -187,10 +224,10 @@ npm run build      # type-check and build into dist/
 
 | Folder | Holds |
 | --- | --- |
-| `src/molecule/` | Reading PDB and mmCIF, the structure, appearance (colours, radii, the draw list), principal axes |
+| `src/molecule/` | Reading PDB and mmCIF, the structure, appearance (colours, radii, the draw list), highlighted residues, principal axes |
 | `src/illustrate/` | Recipes: the look's settings and the style presets |
 | `src/render/` | The WebGL engine and its shaders |
-| `src/lib/` | File formats (PNG, TIFF, SVG, project), units, marks, the sheet plan and overlay, the drawing set, export uses |
+| `src/lib/` | File formats (PNG, TIFF, SVG, project), units, marks, callouts, the sheet plan and overlay, the drawing set, export uses |
 | `src/worker/` | The file-reading worker and its messages |
 | `src/app/` | Samples, fetching from RCSB, descriptions of molecules for the panel and hover |
 | `src/components/` | The interface |

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0 2026-12-08
+
+- **Point out residues.** Molecule › Highlights draws chosen residues in a strong colour of their own.
+  - Click them on the drawing (**Pick on the drawing**; click again to drop one, Esc stops), or choose a chain and type the residue number.
+  - The numbers are the file's own. When a number isn't in the file, the Add button says so, and that the file's numbering can differ from UniProt's.
+  - **Mute the rest** pales every other atom, in the legend too, so the residues stand out.
+- **Callouts name them**, after technical drawing practice:
+  - **Note** (the default): a leader from a dot on the residue, at a slant, to a shoulder and the name beside the molecule.
+  - **Balloon:** a numbered circle beside the molecule, with the numbers in the legend.
+  - **Label:** the name over the residue, with a white halo.
+  - Give a callout its own text, such as "catalytic Tyr306". Crops keep room for the notes, and fixed frames fit the molecule beside them.
+  - A leader to a residue covered by others is dashed: the app's own sign, borrowed from hidden edges.
+  - Callouts are on their own layer in SVG exports.
+- **Face a residue.** Face turns the molecule so the residue faces you, and the view is named after it ("Facing catalytic Tyr306").
+- **The drawing set names highlighted residues in its legend**, since it draws no callouts.
+  - A legend too long for the top-right view now moves to a band under the four views. Before, a long legend shrank all four views to fit beside it.
+  - The Sheet tab says when the legend leaves the views small.
+- **Crops refit when they outgrow the stage**, after highlights or legend rows are added.
+- Residues are named as scientists write them: "Tyr306", "dA5" for DNA, and modified residues as the file writes them ("SEP3").
+- **Shortcuts work after ticking a box.** Before, keys such as 1 to 5 did nothing until you clicked away from a checkbox.
+- Projects save the highlights, their callouts and the muting.
+
 ## 0.1.0 2026-12-08
 
 The first release.

@@ -2,9 +2,9 @@
 // one for SVG, so the two formats hold the same drawing. Each item names its layer; the SVG keeps them as named
 // groups, which Illustrator, Inkscape and Affinity open as layers.
 
-export type Layer = 'Background' | 'Molecule' | 'Colour' | 'Shadow' | 'Depth fade' | 'Lines' | 'Dimensions' | 'Scale bar' | 'View titles' | 'Legend' | 'Title block'
+export type Layer = 'Background' | 'Molecule' | 'Colour' | 'Shadow' | 'Depth fade' | 'Lines' | 'Dimensions' | 'Callouts' | 'Scale bar' | 'View titles' | 'Legend' | 'Title block'
 /** Bottom to top. Colour, Shadow, Depth fade and Lines are the molecule taken apart, for designers. */
-export const LAYERS: Layer[] = ['Background', 'Molecule', 'Colour', 'Shadow', 'Depth fade', 'Lines', 'Dimensions', 'View titles', 'Scale bar', 'Legend', 'Title block']
+export const LAYERS: Layer[] = ['Background', 'Molecule', 'Colour', 'Shadow', 'Depth fade', 'Lines', 'Dimensions', 'Callouts', 'View titles', 'Scale bar', 'Legend', 'Title block']
 
 export interface Picture {
   width: number
@@ -14,7 +14,7 @@ export interface Picture {
 
 export type Item =
   | { t: 'image'; layer: Layer; x: number; y: number; w: number; h: number; picture: Picture }
-  | { t: 'line'; layer: Layer; x1: number; y1: number; x2: number; y2: number; width: number; color: string }
+  | { t: 'line'; layer: Layer; x1: number; y1: number; x2: number; y2: number; width: number; color: string; dash?: number[] }
   | { t: 'rect'; layer: Layer; x: number; y: number; w: number; h: number; fill?: string; stroke?: string; width?: number }
   | { t: 'circle'; layer: Layer; cx: number; cy: number; r: number; fill?: string; stroke?: string; width?: number }
   | {
@@ -29,6 +29,9 @@ export type Item =
       color: string
       anchor: 'start' | 'middle' | 'end'
       rotate?: number
+      /** A ring of this colour round the letters, so they read over the molecule. */
+      halo?: string
+      haloWidth?: number
     }
 
 export const FONTS = {
@@ -66,6 +69,7 @@ export function paintCanvas(ctx: CanvasRenderingContext2D | OffscreenCanvasRende
         ctx.strokeStyle = it.color
         ctx.lineWidth = it.width
         ctx.lineCap = 'butt'
+        if (it.dash) ctx.setLineDash(it.dash)
         ctx.beginPath()
         ctx.moveTo(it.x1, it.y1)
         ctx.lineTo(it.x2, it.y2)
@@ -99,6 +103,12 @@ export function paintCanvas(ctx: CanvasRenderingContext2D | OffscreenCanvasRende
         ctx.textBaseline = 'alphabetic'
         ctx.translate(it.x, it.y)
         if (it.rotate) ctx.rotate((it.rotate * Math.PI) / 180)
+        if (it.halo) {
+          ctx.strokeStyle = it.halo
+          ctx.lineWidth = it.haloWidth ?? it.size / 4
+          ctx.lineJoin = 'round'
+          ctx.strokeText(it.text, 0, 0)
+        }
         ctx.fillText(it.text, 0, 0)
       }
       ctx.restore()
@@ -131,7 +141,8 @@ export async function paintSvg(
         const url = await pngOf(it.picture)
         parts.push(`<image x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" preserveAspectRatio="none" href="${url}" xlink:href="${url}"/>`)
       } else if (it.t === 'line') {
-        parts.push(`<line x1="${n(it.x1)}" y1="${n(it.y1)}" x2="${n(it.x2)}" y2="${n(it.y2)}" stroke="${it.color}" stroke-width="${n(it.width)}"/>`)
+        const dash = it.dash ? ` stroke-dasharray="${it.dash.map(n).join(' ')}"` : ''
+        parts.push(`<line x1="${n(it.x1)}" y1="${n(it.y1)}" x2="${n(it.x2)}" y2="${n(it.y2)}" stroke="${it.color}" stroke-width="${n(it.width)}"${dash}/>`)
       } else if (it.t === 'rect') {
         parts.push(
           `<rect x="${n(it.x)}" y="${n(it.y)}" width="${n(it.w)}" height="${n(it.h)}" fill="${it.fill ?? 'none'}"${it.stroke ? ` stroke="${it.stroke}" stroke-width="${n(it.width ?? 1)}"` : ''}/>`,
@@ -142,8 +153,10 @@ export async function paintSvg(
         )
       } else {
         const rot = it.rotate ? ` transform="rotate(${it.rotate} ${n(it.x)} ${n(it.y)})"` : ''
+        // The halo is a stroke under the fill (paint-order), which Illustrator and Affinity read as an outline.
+        const halo = it.halo ? ` stroke="${it.halo}" stroke-width="${n(it.haloWidth ?? it.size / 4)}" stroke-linejoin="round" paint-order="stroke"` : ''
         parts.push(
-          `<text x="${n(it.x)}" y="${n(it.y)}" font-family='${FONTS[it.font]}' font-size="${n(it.size)}"${it.weight && it.weight !== 400 ? ` font-weight="${it.weight}"` : ''} fill="${it.color}" text-anchor="${it.anchor}"${rot}>${esc(it.text)}</text>`,
+          `<text x="${n(it.x)}" y="${n(it.y)}" font-family='${FONTS[it.font]}' font-size="${n(it.size)}"${it.weight && it.weight !== 400 ? ` font-weight="${it.weight}"` : ''} fill="${it.color}" text-anchor="${it.anchor}"${halo}${rot}>${esc(it.text)}</text>`,
         )
       }
     }

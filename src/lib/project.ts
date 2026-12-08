@@ -3,13 +3,14 @@
 // and unknown or wrongly typed fields are dropped rather than breaking the app.
 import { DEFAULT_APPEARANCE, type Appearance } from '../molecule/appearance'
 import { cloneRecipe, PRESETS, type PresetId, type Recipe } from '../illustrate/recipe'
+import { DEFAULT_EMPHASIS, type Emphasis, type Highlight } from '../molecule/highlight'
 import type { ViewState } from '../render/renderer'
 import type { Unit } from './units'
 
 export const SCHEMA = 'molecule-studio.project'
 export const VERSION = 1
 
-export type ViewName = 'front' | 'side' | 'top' | 'axo' | 'ligand' | 'free'
+export type ViewName = 'front' | 'side' | 'top' | 'axo' | 'ligand' | 'residue' | 'free'
 
 export interface SheetOptions {
   /** One view, or the drawing set: top, front, side and axonometric on one sheet. */
@@ -64,6 +65,8 @@ export interface Project {
   viewName: ViewName
   sheet: SheetOptions
   export: ExportOptions
+  /** Highlighted residues and their callouts. */
+  emphasis: Emphasis
 }
 
 export const DEFAULT_SHEET: SheetOptions = { layout: 'single', dimensions: true, scaleBar: true, legend: true, titleBlock: false, lengthUnit: 'A' }
@@ -91,6 +94,7 @@ export function defaultProject(source: Source): Project {
     viewName: 'front',
     sheet: { ...DEFAULT_SHEET },
     export: { ...DEFAULT_EXPORT },
+    emphasis: structuredClone(DEFAULT_EMPHASIS),
   }
 }
 
@@ -141,10 +145,33 @@ export function parseProject(text: string): OpenedProject {
     preset: presetIds.includes(raw.preset as string) ? (raw.preset as Project['preset']) : 'custom',
     recipe,
     view: readView(raw.view),
-    viewName: ['front', 'side', 'top', 'axo', 'ligand', 'free'].includes(raw.viewName as string) ? (raw.viewName as ViewName) : 'free',
+    viewName: ['front', 'side', 'top', 'axo', 'ligand', 'residue', 'free'].includes(raw.viewName as string) ? (raw.viewName as ViewName) : 'free',
     sheet,
     export: exportOptions(base.export, raw.export),
+    emphasis: readEmphasis(raw.emphasis),
   }
+}
+
+/** Highlights as saved: each needs a chain and a whole residue number; the rest falls back to defaults. */
+function readEmphasis(value: unknown): Emphasis {
+  const out = structuredClone(DEFAULT_EMPHASIS)
+  if (!isObject(value)) return out
+  out.mute = value.mute === true
+  out.style = oneOf(value.style as Emphasis['style'], ['note', 'balloon', 'label'], out.style)
+  if (!Array.isArray(value.highlights)) return out
+  for (const h of value.highlights.slice(0, 50)) {
+    if (!isObject(h) || typeof h.chain !== 'string' || !Number.isInteger(h.resSeq)) continue
+    const item: Highlight = {
+      chain: h.chain,
+      resSeq: h.resSeq as number,
+      insCode: typeof h.insCode === 'string' ? h.insCode.slice(0, 1) : '',
+      label: typeof h.label === 'string' ? h.label.slice(0, 80) : '',
+      hue: typeof h.hue === 'number' && Number.isFinite(h.hue) ? ((h.hue % 360) + 360) % 360 : 2,
+      callout: h.callout !== false,
+    }
+    if (!out.highlights.some((x) => x.chain === item.chain && x.resSeq === item.resSeq && x.insCode === item.insCode)) out.highlights.push(item)
+  }
+  return out
 }
 
 /** A saved view: a turn (four numbers, made a unit quaternion), a pan (two) and a scale above 0; else none. */

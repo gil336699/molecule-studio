@@ -7,7 +7,7 @@ import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, SCHEMA, type ExportOptions
 import { fitView, legendSize, overlayItems, planSheet, setCells, type PlanInput } from './sheetLayout'
 import { encodeTiff } from './tiff'
 import { sheetMarks } from './marks'
-import type { Item } from './scene'
+import { measureText, type Item } from './scene'
 
 const recipe = cloneRecipe(PRESETS.drawing.recipe)
 const box = { minX: -20, maxX: 20, minY: -10, maxY: 10 }
@@ -48,13 +48,21 @@ describe('export plan', () => {
     const v = { scale: 10, pan: [3, -2] as [number, number] }
     const plan = planSheet(input({ shape: 'molecule', unit: 'mm', width: 120, dpi: 300 }, { titleBlock: true }, v))
     const title: [string, string][] = [['Molecule', 'Test'], ['Drawn', '2026-12-08']]
-    const at = (w: number, h: number, ph: number, unit: number, scale: number) =>
-      overlayItems({ width: w, height: h, pictureHeight: ph, unit, sheet: { ...DEFAULT_SHEET, titleBlock: true }, legend: rows, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan } })
-    const screen = at(plan.rect.w, plan.rect.h, plan.picture.h, plan.screenUnit, v.scale)
-    const file = at(plan.width, plan.height, plan.pictureHeight, plan.unit, v.scale * plan.zoom)
-    expect(file.length).toBe(screen.length)
-    const pos = (it: Item) => (it.t === 'line' ? [it.x1, it.y1, it.x2, it.y2] : it.t === 'circle' ? [it.cx, it.cy, it.r] : [it.x, it.y])
-    screen.forEach((it, k) => pos(it).forEach((p, j) => expect(pos(file[k])[j]).toBeCloseTo(p * plan.zoom, -0.5)))
+    // With callouts on both sides, a hidden one among them.
+    const anchors = [
+      { x: -15, y: 5, r: 1.6, top: 7, middle: -15, hidden: false, label: 'Asp178', number: 1, hue: 2 },
+      { x: 12, y: -4, r: 1.6, top: -2, middle: 12, hidden: true, label: 'Tyr306', number: 2, hue: 300 },
+    ]
+    for (const style of ['note', 'balloon', 'label'] as const) {
+      const at = (w: number, h: number, ph: number, unit: number, scale: number) =>
+        overlayItems({ width: w, height: h, pictureHeight: ph, unit, sheet: { ...DEFAULT_SHEET, titleBlock: true }, legend: rows, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan }, callouts: { anchors, style } })
+      const screen = at(plan.rect.w, plan.rect.h, plan.picture.h, plan.screenUnit, v.scale)
+      const file = at(plan.width, plan.height, plan.pictureHeight, plan.unit, v.scale * plan.zoom)
+      expect(file.length).toBe(screen.length)
+      expect(screen.filter((i) => i.layer === 'Callouts').length).toBeGreaterThan(0)
+      const pos = (it: Item) => (it.t === 'line' ? [it.x1, it.y1, it.x2, it.y2] : it.t === 'circle' ? [it.cx, it.cy, it.r] : [it.x, it.y])
+      screen.forEach((it, k) => pos(it).forEach((p, j) => expect(pos(file[k])[j]).toBeCloseTo(p * plan.zoom, -0.5)))
+    }
   })
 
   it('puts the scale bar over the legend when the legend leaves no room beside it', () => {
@@ -64,9 +72,54 @@ describe('export plan', () => {
     expect(planSheet({ ...base, legend: legendSize(rows), options: { ...base.options, width: 180 } }).stacked).toBe(false)
   })
 
+  it('advises a larger export when a drawing set’s legend leaves its views small, without stopping it', () => {
+    const many = Array.from({ length: 8 }, (_, k) => ({ name: `Residue ${k + 1}`, colors: ['#3366cc'] }))
+    const base = input({ shape: 'view', unit: 'mm', width: 85, dpi: 300 }, { layout: 'set', titleBlock: false })
+    const small = planSheet({ ...base, legend: legendSize(many) })
+    expect(small.problem).toBeNull()
+    expect(small.notice).toMatch(/views are small/)
+    expect(planSheet({ ...base, legend: legendSize(rows) }).notice).toBeNull()
+    expect(planSheet({ ...base, options: { ...base.options, width: 400 }, legend: legendSize(many) }).notice).toBeNull()
+  })
+
   it('says so when a drawing set is too small for its views, rather than failing', () => {
     const plan = planSheet(input({ shape: 'view', unit: 'mm', width: 12, dpi: 300 }, { layout: 'set', titleBlock: false }))
     expect(plan.problem).toMatch(/too small for the drawing set/)
+  })
+
+  it('keeps room in a crop for the callouts beside the molecule', () => {
+    // A residue at the molecule's left: its note stands to the left of the molecule.
+    const anchors = [{ x: -18, y: 4, r: 1.6, top: 6, middle: -18, hidden: false, label: 'Tyr306 (catalytic)', number: 1, hue: 2 }]
+    for (const style of ['note', 'balloon'] as const) {
+      const base = input({ shape: 'molecule', unit: 'mm', width: 85, dpi: 300 })
+      const plan = planSheet({ ...base, callouts: { anchors, style } })
+      const items = overlayItems({ width: plan.width, height: plan.height, pictureHeight: plan.pictureHeight, unit: plan.unit, sheet: base.sheet, legend: rows, title: [], stacked: plan.stacked, single: { box, scale: 10 * plan.zoom, pan: plan.pan }, callouts: { anchors, style } })
+      const mine = items.filter((i) => i.layer === 'Callouts')
+      expect(mine.length).toBeGreaterThan(0)
+      for (const it of mine) {
+        // The leftmost reach of each item: a note's text runs left from its anchor point.
+        const x = it.t === 'text' ? it.x - (it.anchor === 'end' ? measureText(it.text, it.size, it.font) : 0) : it.t === 'circle' ? it.cx - it.r : it.t === 'line' ? Math.min(it.x1, it.x2) : 0
+        expect(x).toBeGreaterThanOrEqual(0)
+      }
+    }
+  })
+
+  it('leaves room in a fixed frame for the callouts when it fits the molecule', () => {
+    const anchors = [
+      { x: -18, y: 4, r: 1.6, top: 6, middle: -18, hidden: false, label: 'Tyr306, with a long callout text', number: 1, hue: 2 },
+      { x: 18, y: -4, r: 1.6, top: -2, middle: 18, hidden: false, label: 'His180', number: 2, hue: 300 },
+    ]
+    const fixed = { ...input({ shape: 'fixed', unit: 'px', width: 1200, height: 1200 }), callouts: { anchors, style: 'note' as const } }
+    const f = fitView(fixed)
+    const plan = planSheet({ ...fixed, view: f })
+    const items = overlayItems({ width: plan.width, height: plan.height, pictureHeight: plan.pictureHeight, unit: plan.unit, sheet: fixed.sheet, legend: rows, title: [], stacked: plan.stacked, single: { box, scale: f.scale * plan.zoom, pan: plan.pan }, callouts: fixed.callouts })
+    for (const it of items.filter((i) => i.t === 'text' && i.layer === 'Callouts')) {
+      if (it.t !== 'text') continue
+      const w = measureText(it.text, it.size, it.font)
+      const [lo, hi] = it.anchor === 'end' ? [it.x - w, it.x] : [it.x, it.x + w]
+      expect(lo).toBeGreaterThanOrEqual(0)
+      expect(hi).toBeLessThanOrEqual(plan.width)
+    }
   })
 
   it('fits the molecule inside a fixed frame and a crop inside the stage', () => {
@@ -223,5 +276,33 @@ describe('drawing set with a legend', () => {
     // The legend's foot, in the cell: its top edge (14 px down) plus its height. The view still fits its cell.
     expect(top).toBeGreaterThan(14 + legend.h)
     expect(bottom).toBeLessThan(cell.picture)
+  })
+
+  it('puts a legend too long for the top-right view in a band under the views, at a scale near the full one', () => {
+    const n = 200
+    const position = new Float32Array(n * 3)
+    const radius = new Float32Array(n).fill(1.5)
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * Math.PI * 2 * 7
+      const z = (i / n) * 2 - 1
+      const r = Math.sqrt(1 - z * z) * 20
+      position.set([Math.cos(t) * r, Math.sin(t) * r, z * 20], i * 3)
+    }
+    const axes = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ]
+    // Two molecules, a ligand row and five highlighted residues.
+    const many = ['Protein', 'Nucleic acid', 'Ligands', 'His142', 'Asp178', 'His180', 'Asp267', 'Tyr306'].map((name) => ({ name, colors: ['#3366cc'] }))
+    const plain = setCells({ position, radius, count: n }, axes, 800, 600, 1)
+    const set = setCells({ position, radius, count: n }, axes, 800, 600, 1, legendSize(many))
+    expect(set.band).toBeGreaterThan(0)
+    expect(set.scale).toBeGreaterThan(0.5 * plain.scale)
+    for (const c of set.cells) expect(c.y + c.h).toBeLessThanOrEqual(600 - set.band + 1e-6)
+    const items = overlayItems({ width: 800, height: 600, pictureHeight: 600, unit: 1, sheet: { ...DEFAULT_SHEET, layout: 'set', titleBlock: false }, legend: many, title: [], stacked: false, set })
+    const legendItems = items.filter((i) => i.layer === 'Legend')
+    expect(legendItems.length).toBeGreaterThan(0)
+    for (const it of legendItems) expect(it.t === 'line' ? Math.min(it.y1, it.y2) : it.t === 'circle' ? it.cy - it.r : it.t === 'text' ? it.y - it.size : it.y).toBeGreaterThanOrEqual(600 - set.band)
   })
 })

@@ -6,6 +6,7 @@
 // molecule has one hue, its non-carbon atoms at 60 % saturation and full value, its carbon atoms a little lighter
 // (saturation x 0.8). The HDAC8 in the plate measures (100, 124, 252) and (130, 156, 252), which this rule gives
 // within 3 levels.
+import { HIGHLIGHT_SATURATION, highlightOfAtoms, MUTED, type Emphasis } from './highlight'
 import { KIND, type Structure } from './structure'
 
 export type ColorBy = 'molecule' | 'chain' | 'single' | 'element'
@@ -129,8 +130,11 @@ export function groupHue(s: Structure, a: Appearance, chainIndex: number): numbe
   return o ?? a.hues[chain.entity % a.hues.length]
 }
 
-/** `only`, if given, marks the atoms that may show at all (1) before the other rules apply. */
-export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array): DrawList {
+/**
+ * `only`, if given, marks the atoms that may show at all (1) before the other rules apply. `emphasis` colours the
+ * highlighted residues in their own hues and, if asked, pales the rest.
+ */
+export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, emphasis?: Emphasis): DrawList {
   const n = s.atomCount
   // Which atoms show.
   const keep = new Uint8Array(n)
@@ -187,6 +191,13 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array): D
   const ion = hsvToRgb(a.ionHue, 0.85, 1)
   const water: [number, number, number] = [0.72, 0.8, 0.9]
   const carbonIndex = s.elements.indexOf('C')
+  const marked = emphasis && emphasis.highlights.length ? highlightOfAtoms(s, emphasis.highlights) : null
+  const marks = (emphasis?.highlights ?? []).map((h) => ({
+    other: hsvToRgb(h.hue, HIGHLIGHT_SATURATION, 1),
+    carbon: hsvToRgb(h.hue, HIGHLIGHT_SATURATION * a.carbonSaturation, 1),
+  }))
+  // Paler toward white: for colours of full value this is the same hue at a fraction of the saturation.
+  const pale = (c: [number, number, number]): [number, number, number] => [1 - (1 - c[0]) * MUTED, 1 - (1 - c[1]) * MUTED, 1 - (1 - c[2]) * MUTED]
 
   const subunitIds = new Map<number, number>()
   const subunits: [number, number][] = []
@@ -206,6 +217,8 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array): D
     else if (k === KIND.ion) rgb = ion
     else if (k === KIND.water) rgb = water
     else rgb = isC ? chainColor[ci].carbon : chainColor[ci].other
+    if (marked && marked[i] >= 0) rgb = isC ? marks[marked[i]].carbon : marks[marked[i]].other
+    else if (emphasis?.mute) rgb = pale(rgb)
     const r = radiusOf(s.elements[s.element[i]]) * a.radiusScale
     for (let c = 0; c < ops.length; c++) {
       const m = ops[c]

@@ -5,6 +5,8 @@ import { cloneRecipe, type Recipe } from '../illustrate/recipe'
 import type { DrawList } from '../molecule/appearance'
 import type { MoleculeRenderer, ViewState } from '../render/renderer'
 import type { LegendRow } from '../app/model'
+import type { CalloutStyle } from '../molecule/highlight'
+import type { Anchor } from './callouts'
 import { viewBox } from './marks'
 import { withDpi } from './png'
 import type { ExportOptions, SheetOptions } from './project'
@@ -26,13 +28,15 @@ export interface SheetRequest {
   sheet: SheetOptions
   options: ExportOptions
   legend: LegendRow[]
+  /** Callouts for the view's turn; single views draw them. */
+  callouts?: { anchors: Anchor[]; style: CalloutStyle }
   title: TitleInfo
   name: string
   onProgress?: (share: number) => void
 }
 
 /** The export's plan for a request: the same one the stage draws its frame from. */
-export function planExport(req: Pick<SheetRequest, 'list' | 'recipe' | 'view' | 'stage' | 'sheet' | 'options' | 'legend'>): SheetPlan {
+export function planExport(req: Pick<SheetRequest, 'list' | 'recipe' | 'view' | 'stage' | 'sheet' | 'options' | 'legend' | 'callouts'>): SheetPlan {
   return planSheet({
     stage: req.stage,
     view: req.view,
@@ -41,6 +45,7 @@ export function planExport(req: Pick<SheetRequest, 'list' | 'recipe' | 'view' | 
     options: req.options,
     recipe: req.recipe,
     legend: req.sheet.legend ? legendSize(req.legend) : { w: 0, h: 0 },
+    callouts: req.callouts,
   })
 }
 
@@ -143,7 +148,7 @@ export async function buildSheet(req: SheetRequest, plan: SheetPlan): Promise<It
     pictures.forEach((picture, k) => items.push({ t: 'image', layer: PASS_LAYER[passes[k]], x: 0, y: 0, w: width, h: ph, picture }))
     const box = viewBox(list.position, list.radius, list.count, req.view.rotation)
     const title = titleCells(req.title, scaleLabel(scale, o), date)
-    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: req.legend, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan } }))
+    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: req.legend, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan }, callouts: req.callouts }))
   }
   return items
 }

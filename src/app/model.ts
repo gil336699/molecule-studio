@@ -1,6 +1,7 @@
 // What the panels show about a molecule, worked out once per file: its parts (molecules and chains), the legend,
 // the text shown on hover, and its size along its own axes. Plain TypeScript, so it can be tested.
 import { groupHue, hsvToRgb, type Appearance, type DrawList } from '../molecule/appearance'
+import { HIGHLIGHT_SATURATION, highlightLabel, MUTED, type Emphasis } from '../molecule/highlight'
 import { tidyName } from '../molecule/pdb'
 import { KIND, type Structure } from '../molecule/structure'
 
@@ -85,8 +86,31 @@ const ELEMENT_LEGEND: [string, string, string][] = [
   ['P', 'Phosphorus', '#ff9e4d'],
 ]
 
-/** The legend: what each colour in the picture is, for what is shown. */
-export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance): LegendRow[] {
+/**
+ * The legend: what each colour in the picture is, for what is shown. Highlighted residues follow: by number when
+ * they have balloons, by name when they have no callout (a note or label already names them on the drawing).
+ */
+export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance, emphasis?: Emphasis): LegendRow[] {
+  const rows = baseRows(s, info, a)
+  if (!emphasis) return rows
+  // Muted colours, as drawn: paler toward white.
+  if (emphasis.mute)
+    for (const r of rows)
+      r.colors = r.colors.map((c) => {
+        const v = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16) / 255)
+        return hex([1 - (1 - v[0]) * MUTED, 1 - (1 - v[1]) * MUTED, 1 - (1 - v[2]) * MUTED])
+      })
+  let number = 0
+  for (const h of emphasis.highlights) {
+    const colors = [hueColor(h.hue, HIGHLIGHT_SATURATION)]
+    if (h.callout) number++
+    if (h.callout && emphasis.style === 'balloon') rows.push({ name: highlightLabel(s, h), colors, number })
+    else if (!h.callout) rows.push({ name: highlightLabel(s, h), colors })
+  }
+  return rows
+}
+
+function baseRows(s: Structure, info: MoleculeInfo, a: Appearance): LegendRow[] {
   const rows: LegendRow[] = []
   const shown = (c: ChainInfo) => !a.hiddenChains.includes(c.id)
   if (a.colorBy === 'element') {
@@ -124,6 +148,8 @@ export interface LegendRow {
   name: string
   /** One swatch, or one per chain when chains have their own colours. */
   colors: string[]
+  /** A callout's balloon number, drawn before the swatch. */
+  number?: number
 }
 
 /** "A–N" for a run of single-letter chains in order, else "A, C, F". */

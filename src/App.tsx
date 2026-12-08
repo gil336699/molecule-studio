@@ -4,6 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { buildDrawList, DEFAULT_APPEARANCE, type Appearance } from './molecule/appearance'
 import { faceRotation, principalAxes, viewRotation } from './molecule/axes'
 import { KIND, type Structure } from './molecule/structure'
+import { DEFAULT_EMPHASIS, highlightFor, highlightLabel, highlightOfAtoms, residueKey, type Emphasis } from './molecule/highlight'
+import { calloutAnchors } from './lib/callouts'
 import { cloneRecipe, PRESETS, type PresetId, type Recipe } from './illustrate/recipe'
 import type { ViewState } from './render/renderer'
 import { countSpheres, describeMolecule, describeSphere, extents, legendRows, type MoleculeInfo } from './app/model'
@@ -17,6 +19,7 @@ import type { Purpose } from './lib/project'
 import { scaleLabel, type TitleInfo } from './lib/sheetLayout'
 import { Viewport, type ViewportHandle } from './components/Viewport'
 import { MoleculePanel } from './components/MoleculePanel'
+import { HighlightPanel } from './components/HighlightPanel'
 import { LookPanel } from './components/LookPanel'
 import { SheetPanel } from './components/SheetPanel'
 import { ConfirmDialog, HelpDialog, QuickStart } from './components/Dialogs'
@@ -42,8 +45,8 @@ type Pending = { viewName: ViewName; view?: ViewState }
 type Status = { text: string; tone: 'info' | 'warn' } | null
 type Tab = 'molecule' | 'look' | 'sheet'
 
-const VIEW_NUMBER: Record<ViewName, string> = { front: '1', side: '2', top: '3', axo: '4', ligand: '5', free: '–' }
-const VIEW_NAME: Record<ViewName, string> = { front: 'Front', side: 'Right side', top: 'Top', axo: 'Axonometric', ligand: 'Facing the ligand', free: 'Free view' }
+const VIEW_NUMBER: Record<ViewName, string> = { front: '1', side: '2', top: '3', axo: '4', ligand: '5', residue: '6', free: '–' }
+const VIEW_NAME: Record<ViewName, string> = { front: 'Front', side: 'Right side', top: 'Top', axo: 'Axonometric', ligand: 'Facing the ligand', residue: 'Facing the residue', free: 'Free view' }
 
 export default function App() {
   const sheetEl = useRef<HTMLDivElement>(null)
@@ -61,6 +64,10 @@ export default function App() {
   const [recipe, setRecipe] = useState<Recipe>(() => cloneRecipe(PRESETS.drawing.recipe))
   const [sheet, setSheet] = useState<SheetOptions>(DEFAULT_SHEET)
   const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT)
+  const [emphasis, setEmphasis] = useState<Emphasis>(() => structuredClone(DEFAULT_EMPHASIS))
+  const [pickingResidues, setPickingResidues] = useState(false)
+  /** The highlight the residue view faces, by its index. */
+  const [faced, setFaced] = useState(0)
   const [view, setView] = useState<ViewState>({ rotation: [0, 0, 0, 1], pan: [0, 0], scale: 10 })
   const [viewName, setViewName] = useState<ViewName>('front')
   const [frame, setFrame] = useState({ width: 900, height: 600 })
@@ -84,9 +91,19 @@ export default function App() {
   const geometryKey = doc
     ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
     : ''
-  const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance) : null), [doc, appearance])
+  const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, emphasis) : null), [doc, appearance, emphasis])
   const axes = useMemo(() => (list && list.count ? principalAxes(list.position, list.count) : null), [list])
-  const legend = useMemo(() => (doc ? legendRows(doc.structure, doc.info, appearance) : []), [doc, appearance])
+  const legend = useMemo(() => {
+    if (!doc) return []
+    // A drawing set draws no callouts, so its legend names every highlighted residue.
+    const e = sheet.layout === 'set' ? { ...emphasis, highlights: emphasis.highlights.map((h) => ({ ...h, callout: false })) } : emphasis
+    return legendRows(doc.structure, doc.info, appearance, e)
+  }, [doc, appearance, emphasis, sheet.layout])
+  /** The callouts for a view turned by `rotation`: where each points, and how they are drawn. */
+  const calloutsFor = useCallback(
+    (rotation: readonly [number, number, number, number]) => (structure && list ? { anchors: calloutAnchors(structure, list, rotation, emphasis.highlights), style: emphasis.style } : undefined),
+    [structure, list, emphasis],
+  )
   const size3 = useMemo(() => (list && axes ? extents(list, axes) : null), [list, axes])
   const copies = useMemo(() => {
     const asm = structure?.assemblies.find((x) => x.id === appearance.assembly)
@@ -98,10 +115,34 @@ export default function App() {
     return false
   }, [list, structure])
 
+  /** The turn that brings highlight `k`'s residue to face the viewer, keeping the molecule level. */
+  const residueRotation = useCallback(
+    (k: number): [number, number, number, number] | null => {
+      const h = emphasis.highlights[k]
+      if (!h || !axes || !list || !structure) return null
+      const of = highlightOfAtoms(structure, [h])
+      let x = 0
+      let y = 0
+      let z = 0
+      let n = 0
+      for (let i = 0; i < list.count; i++) {
+        if (of[list.atom[i]] < 0) continue
+        x += list.position[i * 3]
+        y += list.position[i * 3 + 1]
+        z += list.position[i * 3 + 2]
+        n++
+      }
+      return n ? faceRotation([x / n, y / n, z / n], axes) : null
+    },
+    [axes, list, structure, emphasis.highlights],
+  )
+
   const rotationFor = useCallback(
     (name: ViewName): [number, number, number, number] | null => {
       if (!axes || !list || !structure) return null
       if (name === 'free') return null
+      // The highlighted residue faced last (the first one, for a project opened in this view).
+      if (name === 'residue') return residueRotation(emphasis.highlights[faced] ? faced : 0)
       if (name !== 'ligand') return viewRotation(axes, name)
       let x = 0
       let y = 0
@@ -116,7 +157,7 @@ export default function App() {
       }
       return n ? faceRotation([x / n, y / n, z / n], axes) : null
     },
-    [axes, list, structure],
+    [axes, list, structure, emphasis.highlights, faced, residueRotation],
   )
 
   const showView = useCallback(
@@ -131,6 +172,20 @@ export default function App() {
       setDirty(true)
     },
     [rotationFor],
+  )
+
+  const faceHighlight = useCallback(
+    (k: number) => {
+      const rotation = residueRotation(k)
+      if (!rotation || !viewport.current) return
+      setFaced(k)
+      namedRotation.current = rotation
+      setView(viewport.current.fitTo(rotation))
+      setViewName('residue')
+      setSheet((s) => (s.layout === 'set' ? { ...s, layout: 'single' } : s))
+      setDirty(true)
+    },
+    [residueRotation],
   )
 
   // Once a new molecule is drawn: its first view. When the same molecule changes what is drawn, keep it in place:
@@ -216,6 +271,10 @@ export default function App() {
       }
       if (keep?.sheet) setSheet(keep.sheet)
       if (keep?.export) setExportOptions(keep.export)
+      // Highlights name residues of one molecule: a new molecule starts without them.
+      setEmphasis(keep?.emphasis ?? structuredClone(DEFAULT_EMPHASIS))
+      setFaced(0)
+      setPickingResidues(false)
       setDirty(false)
       const extra = [...s.warnings, ...s.notes].map((m) => ` ${m}`).join('')
       setStatus({
@@ -390,11 +449,15 @@ export default function App() {
   const chooseExportSize = useCallback((id: string) => updateExport((o) => chooseSize(id, o)), [updateExport])
 
   /** The export as the stage frames it: its size, crop and marks. */
-  const plan = useMemo(() => (list ? planExport({ list, recipe, view, stage: frame, sheet, options: exportOptions, legend }) : null), [list, recipe, view, frame, sheet, exportOptions, legend])
+  const plan = useMemo(
+    () => (list ? planExport({ list, recipe, view, stage: frame, sheet, options: exportOptions, legend, callouts: calloutsFor(view.rotation) }) : null),
+    [list, recipe, view, frame, sheet, exportOptions, legend, calloutsFor],
+  )
   const exportPxPerA = plan && list && axes ? exportScale(plan, view, sheet, list, axes, legend) : 0
   const scaleText = scaleLabel(exportPxPerA, exportOptions)
   const title = info?.title ?? 'No molecule open'
-  const viewTitle = sheet.layout === 'set' ? 'Drawing set' : VIEW_NAME[viewName]
+  const facedLabel = structure && emphasis.highlights[faced] ? highlightLabel(structure, emphasis.highlights[faced]) : ''
+  const viewTitle = sheet.layout === 'set' ? 'Drawing set' : viewName === 'residue' && facedLabel ? `Facing ${facedLabel}` : VIEW_NAME[viewName]
   const titleInfo = useMemo<TitleInfo>(() => ({ molecule: info?.title ?? '', id: structure?.id ?? '', view: viewTitle }), [info, structure, viewTitle])
   const problem = plan?.problem ?? null
 
@@ -441,12 +504,14 @@ export default function App() {
       const savedAs = await save(
         async () => {
           // The view and stage as they are now, not as last reported: the export is what the stage shows.
+          const live = viewport.current!.getView()
           const out = await exportSheet({
             renderer: r,
             list,
             axes,
             recipe,
-            view: viewport.current!.getView(),
+            view: live,
+            callouts: calloutsFor(live.rotation),
             stage: viewport.current!.frame(),
             sheet,
             options: o,
@@ -470,11 +535,11 @@ export default function App() {
       setExporting(null)
       viewport.current?.redraw()
     }
-  }, [list, axes, doc, problem, exporting, exportOptions, save, recipe, sheet, legend, titleInfo, baseName])
+  }, [list, axes, doc, problem, exporting, exportOptions, save, recipe, sheet, legend, titleInfo, baseName, calloutsFor])
 
   const saveProject = useCallback(async () => {
     if (!doc || !viewport.current) return
-    const p: Project = { source: doc.source, appearance, preset, recipe, view: viewport.current.getView(), viewName, sheet, export: exportOptions }
+    const p: Project = { source: doc.source, appearance, preset, recipe, view: viewport.current.getView(), viewName, sheet, export: exportOptions, emphasis }
     const text = serializeProject(p, VERSION)
     try {
       const name = await save(async () => ({ blob: new Blob([text], { type: 'application/json' }), filename: `${doc.structure.id || 'molecule'}.molecule.json` }), `${doc.structure.id || 'molecule'}.molecule.json`, 'application/json', 'json')
@@ -485,14 +550,15 @@ export default function App() {
     } catch (e) {
       setStatus({ text: `The project wasn’t saved. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
     }
-  }, [doc, appearance, preset, recipe, viewName, sheet, exportOptions, save])
+  }, [doc, appearance, preset, recipe, viewName, sheet, exportOptions, emphasis, save])
 
   // Shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (dialog) return
       const t = e.target as HTMLElement
-      const typing = t.closest('input, select, textarea') !== null
+      // Keys go to fields that take them (text, numbers, sliders, lists); a ticked box keeps the shortcuts.
+      const typing = t.closest('input:not([type=checkbox]):not([type=radio]), select, textarea') !== null
       const mod = e.metaKey || e.ctrlKey
       if (mod && !e.altKey) {
         const k = e.key.toLowerCase()
@@ -506,6 +572,10 @@ export default function App() {
           e.preventDefault()
           void doExport()
         }
+        return
+      }
+      if (e.key === 'Escape' && pickingResidues) {
+        setPickingResidues(false)
         return
       }
       if (typing || e.altKey) return
@@ -581,7 +651,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dialog, saveProject, doExport, showView, hasLigand, updateSheet, sheet.layout])
+  }, [dialog, saveProject, doExport, showView, hasLigand, updateSheet, sheet.layout, pickingResidues])
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -592,6 +662,26 @@ export default function App() {
     window.addEventListener('beforeunload', onLeave)
     return () => window.removeEventListener('beforeunload', onLeave)
   }, [dirty])
+
+  const updateEmphasis = useCallback((change: (e: Emphasis) => Emphasis) => {
+    setEmphasis((e) => change(e))
+    setDirty(true)
+  }, [])
+
+  /** A click on the drawing while picking: highlights the residue under it, or drops it if it was. */
+  const pickResidue = useCallback(
+    (sphere: number) => {
+      if (!structure || !list || sphere < 0 || sphere >= list.count) return
+      const i = list.atom[sphere]
+      const ins = structure.insCode[i] ? String.fromCharCode(structure.insCode[i]) : ''
+      const key = residueKey(structure.chains[structure.chain[i]].id, structure.resSeq[i], ins)
+      updateEmphasis((e) => {
+        const at = e.highlights.findIndex((h) => residueKey(h.chain, h.resSeq, h.insCode) === key)
+        return { ...e, highlights: at >= 0 ? e.highlights.filter((_, k) => k !== at) : [...e.highlights, highlightFor(structure, i, e.highlights)] }
+      })
+    },
+    [structure, list, updateEmphasis],
+  )
 
   const describe = useCallback((sphere: number) => (doc && list ? describeSphere(doc.structure, doc.info, list, sphere, copies) : null), [doc, list, copies])
   const onEngineError = useCallback((message: string) => setStatus({ text: message, tone: 'warn' }), [])
@@ -695,6 +785,9 @@ export default function App() {
               legend={legend}
               title={titleInfo}
               describe={describe}
+              callouts={calloutsFor}
+              picking={pickingResidues}
+              onPick={pickResidue}
               onViewChange={onViewChange}
               onOpenView={(v) => showView(v)}
               onEngineError={onEngineError}
@@ -770,6 +863,18 @@ export default function App() {
                   onSample={openSample}
                   onFetch={fetchId}
                   onOpenFile={() => fileInput.current?.click()}
+                />
+              )}
+              {tab === 'molecule' && structure && info && (
+                <HighlightPanel
+                  key={doc?.serial}
+                  structure={structure}
+                  info={info}
+                  emphasis={emphasis}
+                  update={updateEmphasis}
+                  picking={pickingResidues}
+                  onPicking={setPickingResidues}
+                  onFace={faceHighlight}
                 />
               )}
               {tab === 'look' && <LookPanel recipe={recipe} preset={preset} basePreset={basePreset} onPreset={choosePreset} update={updateRecipe} appearance={appearance} updateAppearance={updateAppearance} />}

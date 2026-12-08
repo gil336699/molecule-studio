@@ -7,6 +7,8 @@
 // lettering size (7 pt lettering: a sheet px of 7/12 pt); in exports in px it is one stage px, and the marks scale
 // with the picture, as the lines do. `screenUnit` is a sheet px in stage px; `unit` the same in output px.
 import type { LegendRow } from '../app/model'
+import type { CalloutStyle } from '../molecule/highlight'
+import { calloutItems, calloutRoom, type Anchor } from './callouts'
 import type { Recipe } from '../illustrate/recipe'
 import { layoutSet, type SetCell } from './drawingSet'
 import { fitBox, MARK_STYLE, sheetMarks, type Box, type Mark } from './marks'
@@ -37,6 +39,8 @@ export interface PlanInput {
   recipe: Recipe
   /** The legend's size in sheet px; 0 by 0 without one. */
   legend: { w: number; h: number }
+  /** Callouts to highlighted residues: a crop keeps room beside the molecule for their notes. */
+  callouts?: { anchors: Anchor[]; style: CalloutStyle }
 }
 
 export interface SheetPlan {
@@ -59,6 +63,8 @@ export interface SheetPlan {
   /** The scale bar sits over the legend, for want of room beside it. */
   stacked: boolean
   problem: string | null
+  /** Advice that doesn't stop the export. */
+  notice: string | null
 }
 
 /** The legend's size in sheet px. */
@@ -74,12 +80,12 @@ function stackBar(sheet: SheetOptions, legend: { w: number; h: number }, frameSh
 }
 
 /** Sheet px kept round the molecule in a crop: dimensions to the right and below, then the scale bar and legend. */
-function cropRoom(sheet: SheetOptions, legend: { w: number; h: number }, stacked: boolean) {
+function cropRoom(sheet: SheetOptions, legend: { w: number; h: number }, stacked: boolean, notes = { left: 0, right: 0 }) {
   const dims = sheet.dimensions ? 28 : 0
   const bar = sheet.scaleBar ? 34 : 0
   const leg = sheet.legend && legend.h ? legend.h + 22 : 0
   const band = stacked ? legend.h + 48 : Math.max(bar, leg)
-  return { left: EDGE, right: sheet.dimensions ? 36 : EDGE, top: EDGE, bottom: dims + (band || EDGE) }
+  return { left: EDGE + notes.left, right: (sheet.dimensions ? 36 : EDGE) + notes.right, top: EDGE, bottom: dims + (band || EDGE) }
 }
 
 export function planSheet(input: PlanInput): SheetPlan {
@@ -106,12 +112,13 @@ export function planSheet(input: PlanInput): SheetPlan {
     const bottom = stage.height / 2 - (box.minY - view.pan[1]) * view.scale
     const mw = Math.max(right - left, 1)
     const mh = Math.max(bottom - top, 1)
+    const notes = input.callouts ? calloutRoom(input.callouts.anchors, box, input.callouts.style) : undefined
     // Widths in sheet px: the frame's, and the molecule's within it.
     let frameW: number
     let molW: number
     if (paper) {
       frameW = paper
-      const room = cropRoom(sheet, legend, stackBar(sheet, legend, frameW))
+      const room = cropRoom(sheet, legend, stackBar(sheet, legend, frameW), notes)
       molW = paper - room.left - room.right
       if (molW < 20) {
         problem = 'That’s too narrow for the molecule and its marks. Make it wider, or turn the dimensions off.'
@@ -121,9 +128,9 @@ export function planSheet(input: PlanInput): SheetPlan {
     } else {
       s = 1
       molW = mw
-      frameW = Math.max(mw + EDGE + (sheet.dimensions ? 36 : EDGE), sheet.legend && legend.w ? legend.w + 30 : 0)
+      frameW = Math.max(mw + EDGE + (sheet.dimensions ? 36 : EDGE) + (notes ? notes.left + notes.right : 0), sheet.legend && legend.w ? legend.w + 30 : 0)
     }
-    const room = cropRoom(sheet, legend, stackBar(sheet, legend, frameW))
+    const room = cropRoom(sheet, legend, stackBar(sheet, legend, frameW), notes)
     const spare = Math.max(0, frameW - molW - room.left - room.right) / 2
     rect = {
       x: left - (room.left + spare) * s,
@@ -149,7 +156,10 @@ export function planSheet(input: PlanInput): SheetPlan {
   else if (pictureHeight < 16) problem = 'The title block leaves no room for the drawing. Make the export taller, or turn the title block off.'
   else if (sheet.layout === 'set' && (pictureHeight / 2 - 30 * unit < 8 || width / 2 < 8)) problem = 'That’s too small for the drawing set’s four views. Make it larger.'
   const stacked = stackBar(sheet, legend, rect.w / s)
-  return { rect, picture, screenUnit: s, pan, width, height, pictureHeight, unit, zoom, lineWeight, stacked, problem }
+  let notice: string | null = null
+  if (!problem && sheet.layout === 'set' && sheet.legend && setLegend(width, pictureHeight, unit, legend).band > 0.4 * pictureHeight)
+    notice = 'The legend takes much of the drawing set at this size, so the views are small. Make the export larger, or turn the legend off.'
+  return { rect, picture, screenUnit: s, pan, width, height, pictureHeight, unit, zoom, lineWeight, stacked, problem, notice }
 }
 
 /** The view that fits the molecule in the export's frame: centred in a fixed frame, or with its crop on the stage. */
@@ -159,9 +169,13 @@ export function fitView(input: Omit<PlanInput, 'view'>, fill = 0.72): { scale: n
   if (o.shape === 'fixed') {
     const plan = planSheet({ ...input, view: { scale, pan } })
     const p = plan.picture
-    const f = fitBox(box, p.w, p.h, fill)
+    // The molecule fills the picture less the callouts' columns beside it.
+    const notes = input.callouts ? calloutRoom(input.callouts.anchors, box, input.callouts.style) : { left: 0, right: 0 }
+    const l = Math.min(notes.left * plan.screenUnit, p.w / 3)
+    const r = Math.min(notes.right * plan.screenUnit, p.w / 3)
+    const f = fitBox(box, p.w - l - r, p.h, fill)
     scale = f.scale
-    pan = [f.pan[0] - (p.x + p.w / 2 - stage.width / 2) / scale, f.pan[1] + (p.y + p.h / 2 - stage.height / 2) / scale]
+    pan = [f.pan[0] - (p.x + l + (p.w - l - r) / 2 - stage.width / 2) / scale, f.pan[1] + (p.y + p.h / 2 - stage.height / 2) / scale]
   } else if (o.shape === 'molecule' && sheet.layout === 'single') {
     // The crop grows with the molecule (and, in px, by a fixed margin), so settle it in a few steps.
     for (let i = 0; i < 4; i++) {
@@ -215,7 +229,9 @@ export interface OverlayInput {
   title: [string, string][]
   stacked: boolean
   single?: { box: Box; scale: number; pan: readonly [number, number] }
-  set?: { cells: SetCell[]; scale: number }
+  /** `band`: output px under the views that hold the legend, when it is too large for the top-right cell. */
+  set?: { cells: SetCell[]; scale: number; band?: number }
+  callouts?: { anchors: Anchor[]; style: CalloutStyle }
 }
 
 /** Everything drawn over the molecule, in the frame's px. */
@@ -232,6 +248,7 @@ export function overlayItems(o: OverlayInput): Item[] {
       barLift: o.stacked ? (legendBox.h + 14) * u : 0,
     })
     items.push(...markItems(marks, 0, 0, u))
+    if (o.callouts?.anchors.length) items.push(...calloutItems(o.callouts.anchors, o.single.box, o.single, width, ph, u, o.callouts.style, sheet.dimensions))
     if (sheet.legend) items.push(...legend(o.legend, 16 * u, ph - 16 * u, u, 'left'))
   }
   if (o.set) {
@@ -242,14 +259,19 @@ export function overlayItems(o: OverlayInput): Item[] {
       }
       items.push(...viewTitle(c.number, c.title, c.x + 14 * u, c.y + c.h - 11 * u, u))
     }
-    // The cell rules, as on a drawing sheet.
-    items.push({ t: 'line', layer: 'View titles', x1: width / 2, y1: 0, x2: width / 2, y2: ph, width: u, color: SHEET.hair })
-    items.push({ t: 'line', layer: 'View titles', x1: 0, y1: ph / 2, x2: width, y2: ph / 2, width: u, color: SHEET.hair })
+    // The cell rules, as on a drawing sheet, and the rule over the legend's band.
+    const band = sheet.legend ? (o.set.band ?? 0) : 0
+    const cellsH = ph - band
+    items.push({ t: 'line', layer: 'View titles', x1: width / 2, y1: 0, x2: width / 2, y2: cellsH, width: u, color: SHEET.hair })
+    items.push({ t: 'line', layer: 'View titles', x1: 0, y1: cellsH / 2, x2: width, y2: cellsH / 2, width: u, color: SHEET.hair })
+    if (band) items.push({ t: 'line', layer: 'View titles', x1: 0, y1: cellsH, x2: width, y2: cellsH, width: u, color: SHEET.hair })
     if (sheet.scaleBar) {
-      const marks = sheetMarks({ minX: 0, maxX: 0, minY: 0, maxY: 0 }, { scale: o.set.scale, pan: [0, 0] }, width, ph, { dimensions: false, scaleBar: true, lengthUnit: sheet.lengthUnit, unit: u })
+      // In the band beside the legend if it fits there, else over the band, at the foot of the bottom-right view.
+      const beside = band > 0 && (14 + legendBox.w + 20) * u <= 0.8 * width - 60 * u
+      const marks = sheetMarks({ minX: 0, maxX: 0, minY: 0, maxY: 0 }, { scale: o.set.scale, pan: [0, 0] }, width, ph, { dimensions: false, scaleBar: true, lengthUnit: sheet.lengthUnit, unit: u, barLift: band && !beside ? band : 0 })
       items.push(...markItems(marks, 0, 0, u))
     }
-    if (sheet.legend) items.push(...legend(o.legend, width - 14 * u, 14 * u, u, 'right'))
+    if (sheet.legend) items.push(...(band ? legend(o.legend, 14 * u, ph - 14 * u, u, 'left') : legend(o.legend, width - 14 * u, 14 * u, u, 'right')))
   }
   if (sheet.titleBlock) items.push(...titleBlock(o.title, width, ph, o.height, u))
   return items
@@ -259,9 +281,30 @@ export function overlayItems(o: OverlayInput): Item[] {
  * The drawing set's cells for a plan, in output px (or, with the stage's unit, in stage px). With a legend, the
  * top-right view keeps room for it, so the legend in that corner stays clear of the view and its dimensions.
  */
-export function setCells(list: { position: Float32Array; radius: Float32Array; count: number }, axes: number[][], width: number, pictureHeight: number, unit: number, legend: { h: number } = { h: 0 }) {
-  const reserve = legend.h ? (14 + legend.h + 10) * unit : 0
-  return layoutSet(list.position, list.radius, list.count, axes, width, Math.max(1, pictureHeight), unit, reserve)
+export function setCells(
+  list: { position: Float32Array; radius: Float32Array; count: number },
+  axes: number[][],
+  width: number,
+  pictureHeight: number,
+  unit: number,
+  legend: { w: number; h: number } = { w: 0, h: 0 },
+): { cells: SetCell[]; scale: number; band: number } {
+  const ph = Math.max(1, pictureHeight)
+  const { reserve, band } = setLegend(width, ph, unit, legend)
+  const set = layoutSet(list.position, list.radius, list.count, axes, width, Math.max(1, ph - band), unit, reserve)
+  return { ...set, band }
+}
+
+/**
+ * Where a drawing set's legend goes, in output px. It stands in the top-right cell (that view fitted below it, by
+ * `reserve`) while it takes at most half the view's height and fits across it; a longer or wider one gets a `band`
+ * of its own under the four views, so one view doesn't shrink them all.
+ */
+function setLegend(width: number, ph: number, unit: number, legend: { w: number; h: number }): { reserve: number; band: number } {
+  if (!legend.h) return { reserve: 0, band: 0 }
+  const reserve = (14 + legend.h + 10) * unit
+  const corner = reserve <= 0.5 * (ph / 2 - 30 * unit) && (legend.w + 28) * unit <= width / 2
+  return corner ? { reserve, band: 0 } : { reserve: 0, band: (legend.h + 28) * unit }
 }
 
 const MARK_LAYER: Record<Mark['role'], Layer> = {
@@ -311,7 +354,8 @@ export function viewTitle(number: number, title: string, x: number, baseline: nu
 }
 
 // Swatches overlap by a third, as on a key; at most 14 a row.
-const swatchCount = (r: LegendRow) => Math.min(r.colors.length, 14)
+/** Swatches in a row: its colours, and first a balloon with its number for a numbered callout. */
+const swatchCount = (r: LegendRow) => Math.min(r.colors.length + (r.number ? 1 : 0), 14)
 const swatchWidth = (r: LegendRow, u: number) => 12 * u + (swatchCount(r) - 1) * 8 * u
 
 /** The legend: a ruled table of swatches and names. `x, y` is its bottom-left (left) or top-right (right) corner. */
@@ -328,8 +372,13 @@ function legend(rows: LegendRow[], x: number, y: number, u: number, side: 'left'
   rows.forEach((r, k) => {
     const ry = top + k * rowH
     if (k) items.push({ t: 'line', layer: 'Legend', x1: left, y1: ry, x2: left + w, y2: ry, width: u, color: SHEET.ink })
+    const shift = r.number ? 1 : 0
     for (let j = swatchCount(r) - 1; j >= 0; j--) {
-      items.push({ t: 'circle', layer: 'Legend', cx: left + 14 * u + j * 8 * u, cy: ry + rowH / 2, r: 6 * u, fill: r.colors[j], stroke: SHEET.ink, width: u })
+      const cx = left + 14 * u + j * 8 * u
+      if (j === 0 && r.number) {
+        items.push({ t: 'circle', layer: 'Legend', cx, cy: ry + rowH / 2, r: 6.5 * u, fill: SHEET.mat, stroke: SHEET.ink, width: u })
+        items.push({ t: 'text', layer: 'Legend', x: cx, y: ry + rowH / 2 + 3.2 * u, text: String(r.number), size: 9 * u, font: 'sans', weight: 600, color: SHEET.ink, anchor: 'middle' })
+      } else items.push({ t: 'circle', layer: 'Legend', cx, cy: ry + rowH / 2, r: 6 * u, fill: r.colors[j - shift], stroke: SHEET.ink, width: u })
     }
     items.push({ t: 'text', layer: 'Legend', x: left + 8 * u + swatchWidth(r, u) + 8 * u, y: ry + rowH / 2 + 4.2 * u, text: r.name, size, font: 'sans', color: SHEET.ink, anchor: 'start' })
   })

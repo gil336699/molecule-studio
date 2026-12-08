@@ -111,6 +111,11 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, o
             {problem}
           </p>
         )}
+        {!problem && plan?.notice && (
+          <p className="status warn" role="status">
+            {plan.notice}
+          </p>
+        )}
         {exporting !== null && (
           <div className="progress" role="progressbar" aria-label="Export" aria-valuenow={Math.round(exporting * 100)} aria-valuemin={0} aria-valuemax={100} style={{ marginTop: 8 }}>
             <i style={{ width: `${Math.round(exporting * 100)}%` }} />

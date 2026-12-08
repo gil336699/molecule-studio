@@ -11,6 +11,8 @@ import type { SetCell } from '../lib/drawingSet'
 import { viewBox } from '../lib/marks'
 import type { ExportOptions, SheetOptions } from '../lib/project'
 import type { LegendRow } from '../app/model'
+import type { CalloutStyle } from '../molecule/highlight'
+import type { Anchor } from '../lib/callouts'
 import { FONTS, type Item } from '../lib/scene'
 import { fitView, legendSize, localDate, overlayItems, planSheet, scaleLabel, setCells as layoutCells, titleCells, type Rect, type SheetPlan, type TitleInfo } from '../lib/sheetLayout'
 import { fromPx } from '../lib/units'
@@ -41,6 +43,11 @@ interface Props {
   legend: LegendRow[]
   title: TitleInfo
   describe: (sphere: number) => string | null
+  /** Callouts for a view turned by a rotation. */
+  callouts: (rotation: readonly [number, number, number, number]) => { anchors: Anchor[]; style: CalloutStyle } | undefined
+  /** Clicks pick residues: a click (not a drag) on the drawing calls onPick with the sphere under it. */
+  picking: boolean
+  onPick: (sphere: number) => void
   onViewChange: (v: ViewState) => void
   onOpenView: (view: DrawingView) => void
   onEngineError: (message: string) => void
@@ -51,7 +58,7 @@ const TURN_PER_PX = 0.008
 const SETTLE_MS = 180
 
 export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(props, ref) {
-  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, onViewChange, onOpenView, onEngineError, children } = props
+  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children } = props
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const setCanvas = useRef<HTMLCanvasElement>(null)
@@ -69,26 +76,27 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const [setCells, setSetCells] = useState<{ cells: SetCell[]; picture: Rect; items: Item[]; plan: SheetPlan } | null>(null)
   const [setBusy, setSetBusy] = useState(false)
   const layout = sheet.layout
-  const latest = useRef({ sheet, options, legend, title, recipe })
+  const latest = useRef({ sheet, options, legend, title, recipe, callouts, picking, onPick })
   const changed = useRef(onViewChange)
   useLayoutEffect(() => {
-    latest.current = { sheet, options, legend, title, recipe }
+    latest.current = { sheet, options, legend, title, recipe, callouts, picking, onPick }
     changed.current = onViewChange
   })
 
   /** The export's plan for a view, from the latest options. */
   const planFor = useCallback((v: ViewState) => {
     const l = listRef.current!
-    const { sheet: s, options: o, legend: rows, recipe: r } = latest.current
+    const { sheet: s, options: o, legend: rows, recipe: r, callouts: notes } = latest.current
     const box = viewBox(l.position, l.radius, l.count, v.rotation)
-    return { box, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 } }) }
+    const c = s.layout === 'single' ? notes(v.rotation) : undefined
+    return { box, callouts: c, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 }, callouts: c }) }
   }, [])
 
   const updateMarks = useCallback(() => {
     const l = listRef.current
     if (!l || !l.count) return setOverlay(null)
     const { sheet: s, options: o, legend: rows, title: info } = latest.current
-    const { box, plan } = planFor(view.current)
+    const { box, plan, callouts: c } = planFor(view.current)
     if (s.layout === 'set') return setOverlay({ plan, items: [] })
     const scale = view.current.scale
     const items = overlayItems({
@@ -101,6 +109,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       title: titleCells(info, scaleLabel(scale * plan.zoom, o), localDate()),
       stacked: plan.stacked,
       single: { box, scale, pan: plan.pan },
+      callouts: c,
     })
     setOverlay({ plan, items })
   }, [planFor])
@@ -239,7 +248,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
 
   useEffect(() => {
     updateMarks()
-  }, [sheet, options, legend, title, recipe.lineWeight, frame, updateMarks])
+  }, [sheet, options, legend, title, recipe.lineWeight, frame, callouts, updateMarks])
 
   // The drawing set: four still pictures at one scale, in the export's frame.
   useEffect(() => {
@@ -318,7 +327,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       if (!l) {
         view.current = { rotation, pan: [0, 0], scale: view.current.scale }
       } else {
-        const { sheet: s, options: o, legend: rows, recipe: r } = latest.current
+        const { sheet: s, options: o, legend: rows, recipe: r, callouts: notes } = latest.current
         const fit = fitView({
           stage: { width, height },
           box: viewBox(l.position, l.radius, l.count, rotation),
@@ -326,6 +335,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
           options: o,
           recipe: r,
           legend: s.legend ? legendSize(rows) : { w: 0, h: 0 },
+          callouts: s.layout === 'single' ? notes(rotation) : undefined,
         })
         view.current = { rotation, pan: fit.pan, scale: clampScale(fit.scale) }
       }
@@ -344,6 +354,23 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     if (!listRef.current || layout === 'set') return
     changed.current(fitTo(view.current.rotation))
   }, [shapeKey, layout, fitTo])
+
+  // Highlights and legend rows grow a crop; once it no longer fits the stage, fit it again. Only then, so zooming in
+  // to look closer is left alone, and only for a crop, whose print doesn't depend on the zoom.
+  const roomKey = useRef({ geometry: '', key: '' })
+  useEffect(() => {
+    if (!listRef.current || !listRef.current.count || layout !== 'single' || options.shape !== 'molecule') return
+    // What sizes the crop's margins: the legend's rows and the callouts' text. A new colour alone leaves it.
+    const c = callouts(view.current.rotation)
+    const key = JSON.stringify([sheet.legend ? legend.map((r) => r.name + (r.number ?? '')) : [], c ? [c.style, c.anchors.map((a) => a.label)] : []])
+    const last = roomKey.current
+    roomKey.current = { geometry: geometryKey, key }
+    // A new molecule (or new atoms shown) is fitted by its own opening: the view here may still be the last one's.
+    if (last.geometry !== geometryKey || key === last.key) return
+    const r = planFor(view.current).plan.rect
+    const s = size.current
+    if (r.x < -0.5 || r.y < -0.5 || r.x + r.w > s.width + 0.5 || r.y + r.h > s.height + 0.5) changed.current(fitTo(view.current.rotation))
+  }, [legend, callouts, sheet.legend, layout, options.shape, geometryKey, planFor, fitTo])
 
   const nudge = useCallback(
     (kind: 'turn' | 'move' | 'zoom', dx: number, dy: number) => {
@@ -384,6 +411,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const dragMode = useRef<'turn' | 'move'>('turn')
   const pickFrame = useRef(0)
+  const press = useRef({ x: 0, y: 0, moved: false })
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (layout === 'set') return
@@ -391,6 +419,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     e.currentTarget.focus({ preventScroll: true })
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     dragMode.current = e.shiftKey || e.button === 2 || e.button === 1 ? 'move' : 'turn'
+    press.current = { x: e.clientX, y: e.clientY, moved: false }
     setHover(null)
   }
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -401,6 +430,9 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       return
     }
     const v = view.current
+    if (Math.hypot(e.clientX - press.current.x, e.clientY - press.current.y) > 4) press.current.moved = true
+    // While picking, a press that hasn't moved yet is a click to be: the molecule stays still.
+    if (latest.current.picking && !press.current.moved) return
     if (p.size === 1) {
       const dx = e.clientX - prev.x
       const dy = e.clientY - prev.y
@@ -420,7 +452,12 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     interact()
   }
   const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const single = pointers.current.size === 1 && pointers.current.has(e.pointerId)
     pointers.current.delete(e.pointerId)
+    if (e.type !== 'pointerup' || !single || press.current.moved || !latest.current.picking || layout !== 'single') return
+    const box = e.currentTarget.getBoundingClientRect()
+    const i = engine.current?.pick(e.clientX - box.left, e.clientY - box.top) ?? -1
+    if (i >= 0) latest.current.onPick(i)
   }
   const zoomAbout = (v: ViewState, factor: number, x: number, y: number) => {
     const { width, height } = size.current
@@ -475,7 +512,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   }
 
   return (
-    <div className="stage" ref={stage} data-moving={moving || undefined}>
+    <div className="stage" ref={stage} data-moving={moving || undefined} data-picking={(picking && layout === 'single') || undefined}>
       <canvas
         ref={canvas}
         tabIndex={0}
@@ -539,7 +576,7 @@ function ItemShapes({ items }: { items: Item[] }) {
   return (
     <>
       {items.map((it, i) => {
-        if (it.t === 'line') return <line key={i} x1={it.x1} y1={it.y1} x2={it.x2} y2={it.y2} stroke={it.color} strokeWidth={it.width} />
+        if (it.t === 'line') return <line key={i} x1={it.x1} y1={it.y1} x2={it.x2} y2={it.y2} stroke={it.color} strokeWidth={it.width} strokeDasharray={it.dash?.join(' ')} />
         if (it.t === 'rect') return <rect key={i} x={it.x} y={it.y} width={it.w} height={it.h} fill={it.fill ?? 'none'} stroke={it.stroke} strokeWidth={it.stroke ? (it.width ?? 1) : undefined} />
         if (it.t === 'circle') return <circle key={i} cx={it.cx} cy={it.cy} r={it.r} fill={it.fill ?? 'none'} stroke={it.stroke} strokeWidth={it.stroke ? (it.width ?? 1) : undefined} />
         if (it.t === 'text')
@@ -551,6 +588,10 @@ function ItemShapes({ items }: { items: Item[] }) {
               style={{ fontFamily: FONTS[it.font], fontSize: it.size, fontWeight: it.weight ?? 400 }}
               fill={it.color}
               textAnchor={it.anchor}
+              stroke={it.halo}
+              strokeWidth={it.halo ? (it.haloWidth ?? it.size / 4) : undefined}
+              strokeLinejoin={it.halo ? 'round' : undefined}
+              paintOrder={it.halo ? 'stroke' : undefined}
               transform={it.rotate ? `rotate(${it.rotate} ${it.x} ${it.y})` : undefined}
             >
               {it.text}
