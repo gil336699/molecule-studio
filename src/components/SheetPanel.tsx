@@ -158,7 +158,7 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, o
           <Seg
             label="Lengths in"
             options={[
-              { value: 'A', label: 'Å', tip: 'Ångströms: 1 Å is a tenth of a nanometre, about the size of an atom.' },
+              { value: 'A', label: 'Å', tip: 'Ångströms: 1 Å is a tenth of a nanometre. A carbon–carbon bond is about 1.5 Å.' },
               { value: 'nm', label: 'nm', tip: 'Nanometres: 1 nm is 10 Å.' },
             ]}
             value={s.lengthUnit}

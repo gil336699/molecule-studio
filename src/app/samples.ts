@@ -15,7 +15,7 @@ export const SAMPLES: Sample[] = [
   { id: '4HHB', name: 'Haemoglobin', file: '4HHB.cif.gz', about: 'Deoxy human haemoglobin: two alpha and two beta chains, each with its haem.' },
   { id: '1CRN', name: 'Crambin', file: '1CRN.cif.gz', about: 'A small plant protein of 46 residues, often the first structure people draw.' },
   { id: '1BNA', name: 'B-DNA dodecamer', file: '1BNA.cif.gz', about: 'Twelve base pairs of DNA, the Dickerson dodecamer.' },
-  { id: '1A34', name: 'Satellite tobacco mosaic virus', file: '1A34.cif.gz', assembly: '1', about: 'A virus shell of 60 proteins round its RNA, built from the file’s symmetry.' },
+  { id: '1A34', name: 'Satellite tobacco mosaic virus', file: '1A34.cif.gz', assembly: '1', about: 'A virus shell of 60 proteins round the ordered part of its RNA, built from the file’s assembly.' },
 ]
 
 /** PDB IDs: four characters starting with a digit, or the extended pdb_0000xxxx form. */

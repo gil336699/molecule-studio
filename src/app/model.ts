@@ -95,7 +95,11 @@ export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance): Leg
     return rows
   }
   if (a.colorBy === 'single') {
-    if (info.entities.some((e) => e.chains.some(shown))) rows.push({ name: info.entities.length > 1 ? 'Protein and nucleic acid' : info.entities[0].name, colors: [hueColor(a.singleHue, a.saturation)] })
+    // Named for what is shown: the molecule if there is one, else the kinds of polymer (4HHB is two proteins).
+    const visible = info.entities.filter((e) => e.chains.some(shown))
+    const has = (k: number) => visible.some((e) => e.chains.some((c) => shown(c) && c.kinds[k] > 0))
+    const name = visible.length === 1 ? visible[0].name : !has(KIND.nucleic) ? 'Proteins' : !has(KIND.protein) ? 'Nucleic acids' : 'Protein and nucleic acid'
+    if (visible.length) rows.push({ name, colors: [hueColor(a.singleHue, a.saturation)] })
   } else if (a.colorBy === 'chain') {
     // One row per molecule, with a swatch for each of its chains, so a complex of 21 chains keeps a short legend.
     for (const e of info.entities) {
@@ -110,7 +114,7 @@ export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance): Leg
       if (visible.length) rows.push({ name: e.name, colors: [partColor(s, a, visible[0].index)] })
     }
   }
-  if (a.showLigands && info.ligands.length) rows.push({ name: `Ligand${info.ligands.length > 1 ? 's' : ''} ${listNames(info.ligands)}`, colors: [hueColor(a.ligandHue, a.saturation)] })
+  if (a.showLigands && info.ligands.length) rows.push({ name: ligandRow(s, info.ligands), colors: [hueColor(a.ligandHue, a.saturation)] })
   if (a.showIons && info.ions.length) rows.push({ name: `Ion${info.ions.length > 1 ? 's' : ''} ${listNames(info.ions)}`, colors: [hueColor(a.ionHue, 0.85)] })
   if (a.showWater && info.water) rows.push({ name: 'Water', colors: ['#b8cce6'] })
   return rows
@@ -128,6 +132,25 @@ export function chainList(ids: string[]): string {
   return run ? `${ids[0]}–${ids[ids.length - 1]}` : ids.join(', ')
 }
 
+/** A ligand or ion's name as the file gives it, tidied ("TRICHOSTATIN A" → "Trichostatin A"), or '' if it gives none. */
+export function hetName(s: Structure, code: string): string {
+  const name = s.hetNames[code]
+  return name ? tidyName(name) : ''
+}
+
+/**
+ * The ligand legend row: the names the file gives, with their codes, when they are short enough for a figure legend
+ * ("Trichostatin A (TSN)"), else the codes ("Ligands SO4, U5P").
+ */
+function ligandRow(s: Structure, codes: string[]): string {
+  const named = codes.map((c) => {
+    const n = hetName(s, c)
+    return n && n.length <= 32 ? `${n} (${c})` : ''
+  })
+  const text = named.join(', ')
+  return named.every(Boolean) && text.length <= 40 ? text : `Ligand${codes.length > 1 ? 's' : ''} ${listNames(codes)}`
+}
+
 function listNames(names: string[]) {
   return names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')
 }
@@ -141,10 +164,13 @@ export function describeSphere(s: Structure, info: MoleculeInfo, list: DrawList,
   const atom = s.atomNames[s.atomName[i]]
   const kind = s.kind[i]
   const entity = info.entities.find((e) => e.index === chain.entity)
-  const what = kind === KIND.ligand ? 'ligand' : kind === KIND.ion ? 'ion' : kind === KIND.water ? 'water' : entity?.name ?? ''
+  const het = kind === KIND.ligand || kind === KIND.ion ? hetName(s, res) : ''
+  const what = kind === KIND.ligand ? het || 'ligand' : kind === KIND.ion ? '' : kind === KIND.water ? 'water' : entity?.name ?? ''
   const copy = copies > 1 ? ` · copy ${list.copy[sphere] + 1} of ${copies}` : ''
   const ins = s.insCode[i] ? String.fromCharCode(s.insCode[i]) : ''
-  return `${res} ${s.resSeq[i]}${ins} ${atom} · chain ${chain.id.trim() || '–'} · ${what}${copy}`
+  // An ion is one atom named like its residue ("CA 389 CA" reads like an alpha carbon): name it instead.
+  const head = kind === KIND.ion ? `${het || `${res} ion`} ${s.resSeq[i]}${ins}` : `${res} ${s.resSeq[i]}${ins} ${atom}`
+  return [head, `chain ${chain.id.trim() || '–'}`, what].filter(Boolean).join(' · ') + copy
 }
 
 /** Length, width and depth of what is drawn, along its own axes (longest first), spheres included, in Å. */

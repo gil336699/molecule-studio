@@ -59,6 +59,8 @@ export interface Structure {
   warnings: string[]
   /** Choices made while reading, such as which alternate positions were kept. */
   notes: string[]
+  /** Ligand and ion names by residue code, as the file gives them: "TSN" → "TRICHOSTATIN A". */
+  hetNames: Record<string, string>
 }
 
 /** A builder that grows typed arrays while a file is read. */
@@ -75,12 +77,14 @@ export class StructureBuilder {
   insCode = new Uint8Array(this.cap)
   chain = new Uint16Array(this.cap)
   isHet = new Uint8Array(this.cap)
+  /** 1 where the file says the atom's molecule is not a polymer (mmCIF entity types), so its name can't make it protein. */
+  nonPolymer = new Uint8Array(this.cap)
   readonly elements = new Table()
   readonly atomNames = new Table()
   readonly resNames = new Table()
   readonly chainIds = new Table()
 
-  add(x: number, y: number, z: number, element: string, atomName: string, resName: string, resSeq: number, chainId: string, het: boolean, insCode = '') {
+  add(x: number, y: number, z: number, element: string, atomName: string, resName: string, resSeq: number, chainId: string, het: boolean, insCode = '', nonPolymer = false) {
     if (this.count === this.cap) this.grow()
     const i = this.count++
     this.x[i] = x
@@ -93,6 +97,7 @@ export class StructureBuilder {
     this.insCode[i] = insCode.trim() ? insCode.trim().charCodeAt(0) & 255 : 0
     this.chain[i] = Math.min(65535, this.chainIds.index(chainId))
     this.isHet[i] = het ? 1 : 0
+    this.nonPolymer[i] = nonPolymer ? 1 : 0
   }
 
   private grow() {
@@ -112,6 +117,58 @@ export class StructureBuilder {
     this.insCode = g(this.insCode)
     this.chain = g(this.chain)
     this.isHet = g(this.isHet)
+    this.nonPolymer = g(this.nonPolymer)
+  }
+
+  /**
+   * The kind of every atom, residue by residue. ATOM records are protein or nucleic acid. A HETATM residue belongs
+   * to its chain when it is bonded into it (a peptide bond C-N, or a phosphodiester O3'-P, to the residue before or
+   * after) or when MODRES lists it: phosphoserine (SEP) in a file without MODRES lines is still protein. Any other
+   * HETATM residue is a ligand, an ion or water, even one named like a residue: a free glutamate is a ligand.
+   */
+  private kinds(residue: Int32Array, polymerHet: Set<string>): Uint8Array {
+    const n = this.count
+    const kind = new Uint8Array(n)
+    const resNames = this.resNames.values
+    const elements = this.elements.values
+    const names = this.atomNames.values
+    const ids = (...v: string[]) => v.map((a) => names.indexOf(a)).filter((k) => k >= 0)
+    const N = ids('N')
+    const C = ids('C')
+    const P = ids('P')
+    const O3 = ids("O3'", 'O3*')
+    const count = n ? residue[n - 1] + 1 : 0
+    const start = new Int32Array(count + 1)
+    for (let i = n - 1; i >= 0; i--) start[residue[i]] = i
+    start[count] = n
+    const find = (r: number, want: number[]) => {
+      for (let i = start[r]; i < start[r + 1]; i++) if (want.includes(this.atomName[i])) return i
+      return -1
+    }
+    // Bonded: 1.9 Å covers a peptide bond (1.33 Å) and a phosphodiester bond (1.6 Å) with room for poor geometry.
+    const bonded = (a: number, b: number) => a >= 0 && b >= 0 && (this.x[a] - this.x[b]) ** 2 + (this.y[a] - this.y[b]) ** 2 + (this.z[a] - this.z[b]) ** 2 < 1.9 * 1.9
+    const linked = (r: number): Kind | -1 => {
+      for (const q of [r - 1, r + 1]) {
+        if (q < 0 || q >= count || this.chain[start[q]] !== this.chain[start[r]]) continue
+        const [a, b] = q < r ? [q, r] : [r, q]
+        if (bonded(find(a, C), find(b, N))) return KIND.protein
+        if (bonded(find(a, O3), find(b, P))) return KIND.nucleic
+      }
+      return -1
+    }
+    for (let r = 0; r < count; r++) {
+      const i0 = start[r]
+      const res = resNames[this.resName[i0]]
+      let whole: Kind | -1 = -1
+      if (WATER.has(res)) whole = KIND.water
+      else if (!this.isHet[i0]) whole = classify(res, '', false)
+      else if (!this.nonPolymer[i0]) {
+        whole = linked(r)
+        if (whole < 0 && polymerHet.has(res)) whole = NUCLEIC.has(res) ? KIND.nucleic : KIND.protein
+      }
+      for (let i = i0; i < start[r + 1]; i++) kind[i] = whole >= 0 ? whole : classify(res, elements[this.element[i]], true)
+    }
+    return kind
   }
 
   finish(meta: {
@@ -125,20 +182,17 @@ export class StructureBuilder {
     modelCount: number
     warnings: string[]
     notes?: string[]
+    hetNames?: Record<string, string>
   }): Structure {
     const n = this.count
     const resNames = this.resNames.values
     const elements = this.elements.values
-    const kind = new Uint8Array(n)
-    for (let i = 0; i < n; i++) {
-      const res = resNames[this.resName[i]]
-      kind[i] = classify(res, elements[this.element[i]], this.isHet[i] === 1 && !meta.polymerHet.has(res))
-    }
     const residue = new Int32Array(n)
     for (let i = 1; i < n; i++) {
       const same = this.chain[i] === this.chain[i - 1] && this.resSeq[i] === this.resSeq[i - 1] && this.insCode[i] === this.insCode[i - 1] && this.resName[i] === this.resName[i - 1]
       residue[i] = residue[i - 1] + (same ? 0 : 1)
     }
+    const kind = this.kinds(residue, meta.polymerHet)
     const entities = meta.entities.slice()
     const chains: Chain[] = this.chainIds.values.map((id) => {
       let entity = meta.entityOfChain.get(id)
@@ -175,6 +229,7 @@ export class StructureBuilder {
       modelCount: meta.modelCount,
       warnings: meta.warnings,
       notes: meta.notes ?? [],
+      hetNames: meta.hetNames ?? {},
     }
   }
 }
@@ -194,20 +249,21 @@ class Table {
   }
 }
 
-const AMINO = new Set('ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL SEC PYL ASX GLX UNK MSE'.split(' '))
 const NUCLEIC = new Set('A C G U T I N DA DC DG DT DI DU DN'.split(' '))
 const WATER = new Set(['HOH', 'WAT', 'DOD', 'H2O', 'TIP', 'TIP3', 'SOL'])
+const NOBLE = new Set(['HE', 'NE', 'AR', 'KR', 'XE'])
 
-/** Sorts one atom into protein, nucleic acid, ligand, ion or water, the way illustrators group them. */
+/**
+ * Sorts one atom into protein, nucleic acid, ligand, ion or water, the way illustrators group them. `het` means the
+ * atom is not part of a polymer chain (StructureBuilder decides that from bonds, MODRES and entity types).
+ */
 export function classify(resName: string, element: string, het: boolean): Kind {
   if (WATER.has(resName)) return KIND.water
-  if (!het || AMINO.has(resName) || NUCLEIC.has(resName)) {
-    if (NUCLEIC.has(resName)) return KIND.nucleic
-    if (AMINO.has(resName) || !het) return KIND.protein
-  }
+  if (!het) return NUCLEIC.has(resName) ? KIND.nucleic : KIND.protein
   // A residue named after its single element (ZN, MG, NA, CL) is an ion. Elements are stored as "Zn", names as "ZN".
+  // Noble gases (XE, KR, AR), soaked into crystals to find cavities, are not ions.
   const el = element.toUpperCase()
-  if (resName === el || resName === el + '2' || resName === el + '3') return KIND.ion
+  if (!NOBLE.has(el) && (resName === el || resName === el + '2' || resName === el + '3')) return KIND.ion
   return KIND.ligand
 }
 

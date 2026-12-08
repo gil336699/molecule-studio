@@ -145,12 +145,18 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
   const alts = new AltFilter()
   // Polymer entities: a HETATM in one is a modified residue of the chain (SEP, TPO, MLY), not a ligand.
   const polymerEntities = new Set<string>()
+  const entityTypes = new Map<string, string>()
   const entityRows = loops.get('_entity')
   if (entityRows) {
     const cId = column(entityRows, 'id')
     const cType = column(entityRows, 'type')
-    for (const r of entityRows.rows) if (cType >= 0 && r[cType] === 'polymer') polymerEntities.add(r[cId])
+    for (const r of entityRows.rows) {
+      if (cType < 0) continue
+      entityTypes.set(r[cId], r[cType])
+      if (r[cType] === 'polymer') polymerEntities.add(r[cId])
+    }
   }
+  const typed = entityTypes.size > 0
   let firstModel: string | null = null
   const models = new Set<string>()
   const labelToAuth = new Map<string, string>()
@@ -175,7 +181,9 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     const el = cEl >= 0 ? r[cEl] : atomName[0]
     const element = el.length === 2 ? el[0].toUpperCase() + el[1].toLowerCase() : el.toUpperCase()
     const het = cGroup >= 0 && r[cGroup] === 'HETATM' && !(cEntity >= 0 && polymerEntities.has(r[cEntity]))
-    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, het, ins)
+    // The file names the molecule's type: a non-polymer entity is a ligand or ion whatever its residue is called.
+    const nonPolymer = het && typed && cEntity >= 0 && entityTypes.get(r[cEntity]) !== undefined
+    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, het, ins, nonPolymer)
   }
   if (b.count === 0) throw new ParseError('This file has no readable atoms.')
   const altNote = alts.note()
@@ -218,7 +226,25 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     modelCount: Math.max(1, models.size),
     warnings,
     notes,
+    hetNames: readHetNames(loops),
   })
+}
+
+/** Ligand and ion names by residue code: the entity list's names, else the component list's. */
+function readHetNames(loops: Map<string, Loop>): Record<string, string> {
+  const out: Record<string, string> = {}
+  const sources: [string, string][] = [
+    ['_chem_comp', 'id'],
+    ['_pdbx_entity_nonpoly', 'comp_id'],
+  ]
+  for (const [category, idField] of sources) {
+    const loop = loops.get(category)
+    const cId = column(loop, idField)
+    const cName = column(loop, 'name')
+    if (!loop || cId < 0 || cName < 0) continue
+    for (const r of loop.rows) if (r[cName] && r[cName] !== '.' && r[cName] !== '?') out[r[cId]] = r[cName]
+  }
+  return out
 }
 
 function readAssemblies(loops: Map<string, Loop>, labelToAuth: Map<string, string>): Assembly[] {

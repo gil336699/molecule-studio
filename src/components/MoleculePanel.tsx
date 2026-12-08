@@ -223,10 +223,10 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                 className="field"
                 style={{ width: '100%' }}
                 value={a.assembly}
-                data-tip="The file holds the asymmetric unit, which may be part of the working molecule or more than one. An assembly builds the molecule as it works in the cell, from the file’s symmetry operators."
+                data-tip="The file holds the model as deposited (for a crystal, its asymmetric unit), which may be part of the working molecule or more than one copy of it. An assembly builds the form the authors or software judge to be functional, from the file’s assembly operators."
                 onChange={(e) => update((x) => ({ ...x, assembly: e.target.value }))}
               >
-                <option value="">As in the file (asymmetric unit)</option>
+                <option value="">As deposited in the file</option>
                 {structure.assemblies.map((asm) => {
                   const n = assemblyCopies(asm)
                   return (

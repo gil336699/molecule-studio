@@ -3,6 +3,7 @@ import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { buildDrawList, DEFAULT_APPEARANCE } from '../molecule/appearance'
 import { parseStructure } from '../molecule/mmcif'
+import { KIND } from '../molecule/structure'
 import { chainList, countSpheres, describeMolecule, describeSphere, legendRows } from './model'
 import { cleanPdbId, downloadEntry } from './samples'
 
@@ -34,6 +35,29 @@ describe('what the panels show', () => {
     expect(rows[3].name).toBe('Ligands SO4, U5P')
     const fewer = legendRows(virus, info, { ...DEFAULT_APPEARANCE, hiddenChains: ['B'], showLigands: false })
     expect(fewer).toHaveLength(2)
+  })
+
+  it('names the single colour for the kinds of molecule shown', () => {
+    const one = { ...DEFAULT_APPEARANCE, colorBy: 'single' as const, showLigands: false }
+    // 1A34 is a protein shell round RNA; with the RNA hidden, only protein is left.
+    expect(legendRows(virus, info, one)[0].name).toBe('Protein and nucleic acid')
+    const rna = info.entities.filter((e) => e.chains.some((c) => c.kinds[KIND.nucleic] > 0)).flatMap((e) => e.chains.map((c) => c.id))
+    expect(legendRows(virus, info, { ...one, hiddenChains: rna })[0].name).not.toBe('Protein and nucleic acid')
+    const hb = parseStructure(gunzipSync(readFileSync('public/samples/4HHB.cif.gz')).toString(), '4HHB.cif')
+    expect(legendRows(hb, describeMolecule(hb), one)[0].name).toBe('Proteins')
+  })
+
+  it('names ligands and ions as the file does', () => {
+    const t = parseStructure(gunzipSync(readFileSync('public/samples/1T64.cif.gz')).toString(), '1T64.cif')
+    const ti = describeMolecule(t)
+    expect(legendRows(t, ti, DEFAULT_APPEARANCE).map((r) => r.name)).toContain('Trichostatin A (TSN)')
+    const l = buildDrawList(t, DEFAULT_APPEARANCE)
+    let ca = -1
+    for (let k = 0; k < l.count && ca < 0; k++) if (t.kind[l.atom[k]] === KIND.ion && t.resNames[t.resName[l.atom[k]]] === 'CA') ca = k
+    const text = describeSphere(t, ti, l, ca, 1)!
+    expect(text).toMatch(/^Calcium ion \d+ · chain A$/)
+    const tsn = [...Array(l.count).keys()].find((k) => t.resNames[t.resName[l.atom[k]]] === 'TSN')!
+    expect(describeSphere(t, ti, l, tsn, 1)).toMatch(/· Trichostatin A$/)
   })
 
   it('keeps one legend row per molecule when chains have their own colours', () => {

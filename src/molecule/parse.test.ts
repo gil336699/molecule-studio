@@ -60,6 +60,9 @@ describe('PDB files', () => {
     expect(tidyName('CRYSTAL STRUCTURE OF THE ASYMMETRIC CHAPERONIN COMPLEX GROEL/GROES/(ADP)7')).toBe('Crystal structure of the asymmetric chaperonin complex groel/groes/(ADP)7')
     expect(tidyName('HUMAN HBB, E6V MUTANT - BUILT FROM PDB ENTRY 4HHB')).toBe('Human HBB, E6V mutant - built from PDB entry 4HHB')
     expect(tidyName('SATELLITE TOBACCO MOSAIC VIRUS/RNA COMPLEX')).toBe('Satellite tobacco mosaic virus/RNA complex')
+    // A letter at the end is a variant's name; elsewhere "A" is an article.
+    expect(tidyName('TRICHOSTATIN A')).toBe('Trichostatin A')
+    expect(tidyName('A COMPLEX OF COENZYME A')).toBe('A complex of coenzyme A')
     // Mixed case was written by a person.
     expect(tidyName('Crystal structure of GroEL')).toBe('Crystal structure of GroEL')
   })

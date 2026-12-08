@@ -101,3 +101,53 @@ _pdbx_struct_oper_list.vector[3]
     expect(list.count).toBe(2)
   })
 })
+
+describe('which residues belong to the chain', () => {
+  // A PDB line: record, serial, atom, residue, number, x, y, z, element.
+  const line = (rec: string, n: number, name: string, res: string, seq: number, x: number, y: number, z: number, el: string) =>
+    `${rec.padEnd(6)}${String(n).padStart(5)} ${name.padEnd(4)} ${res.padStart(3)} A${String(seq).padStart(4)}    ${x.toFixed(3).padStart(8)}${y.toFixed(3).padStart(8)}${z.toFixed(3).padStart(8)}  1.00  0.00          ${el.padStart(2)}`
+
+  it('keeps a bonded HETATM residue in its chain and makes a free one a ligand, whatever its name', () => {
+    const s = parsePdb(
+      [
+        // ALA 1 - SEP 2 (HETATM, no MODRES line) - ALA 3, joined by peptide bonds of about 1.3 Å.
+        line('ATOM', 1, 'N', 'ALA', 1, 0, 0, 0, 'N'),
+        line('ATOM', 2, 'CA', 'ALA', 1, 1.45, 0, 0, 'C'),
+        line('ATOM', 3, 'C', 'ALA', 1, 2, 1.3, 0, 'C'),
+        line('HETATM', 4, 'N', 'SEP', 2, 3.2, 1.8, 0, 'N'),
+        line('HETATM', 5, 'CA', 'SEP', 2, 4.6, 1.8, 0, 'C'),
+        line('HETATM', 6, 'C', 'SEP', 2, 5.2, 3, 0, 'C'),
+        line('HETATM', 7, 'P', 'SEP', 2, 5, 0, 2, 'P'),
+        line('ATOM', 8, 'N', 'ALA', 3, 6.4, 3.4, 0, 'N'),
+        line('ATOM', 9, 'CA', 'ALA', 3, 7.8, 3.4, 0, 'C'),
+        // A free glutamate and a xenon atom, away from the chain.
+        line('HETATM', 10, 'N', 'GLU', 101, 30, 0, 0, 'N'),
+        line('HETATM', 11, 'CA', 'GLU', 101, 31.4, 0, 0, 'C'),
+        line('HETATM', 12, 'C', 'GLU', 101, 32, 1.3, 0, 'C'),
+        line('HETATM', 13, 'XE', 'XE', 201, 40, 0, 0, 'XE'),
+      ].join('\n'),
+    )
+    expect([...s.kind.slice(0, 9)].every((k) => k === KIND.protein)).toBe(true)
+    expect([...s.kind.slice(9, 12)].every((k) => k === KIND.ligand)).toBe(true)
+    expect(s.kind[12]).toBe(KIND.ligand)
+  })
+
+  it('makes a residue of a non-polymer mmCIF entity a ligand, even one named like an amino acid', () => {
+    const s = parseMmcif(cif(['ATOM   1 N N   . GLY A 1 1 ? A 0 0 0 1', 'HETATM 2 C CA  . GLU B 2 2 ? A 9 0 0 1']))
+    expect(s.kind[0]).toBe(KIND.protein)
+    expect(s.kind[1]).toBe(KIND.ligand)
+  })
+
+  it('reads ligand names from HETNAM lines, continued or not', () => {
+    const s = parsePdb(
+      [
+        'HETNAM     TSN TRICHOSTATIN A',
+        'HETNAM     U5P URIDINE-5\'-',
+        'HETNAM   2 U5P MONOPHOSPHATE',
+        'HETNAM     NAG N-ACETYL-D-GLUCOSAMINE',
+        line('ATOM', 1, 'CA', 'ALA', 1, 0, 0, 0, 'C'),
+      ].join('\n'),
+    )
+    expect(s.hetNames).toEqual({ TSN: 'TRICHOSTATIN A', U5P: "URIDINE-5'-MONOPHOSPHATE", NAG: 'N-ACETYL-D-GLUCOSAMINE' })
+  })
+})

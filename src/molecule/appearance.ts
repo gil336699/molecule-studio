@@ -2,9 +2,10 @@
 // subunit (for subunit outlines) and residue number (for residue outlines). Copies of a biological assembly
 // are expanded here.
 //
-// Colours follow Goodsell's rule, measured on the reference picture: each molecule has one hue, its non-carbon
-// atoms at 60 % saturation and full value, its carbon atoms a little lighter (saturation x 0.8). The HDAC8 in
-// the PDB-101 plate measures (100, 124, 252) and (130, 156, 252), which this rule gives within 3 levels.
+// Colours follow the rule measured on the reference picture, PDB-101's HDAC plate in Goodsell's style: each
+// molecule has one hue, its non-carbon atoms at 60 % saturation and full value, its carbon atoms a little lighter
+// (saturation x 0.8). The HDAC8 in the plate measures (100, 124, 252) and (130, 156, 252), which this rule gives
+// within 3 levels.
 import { KIND, type Structure } from './structure'
 
 export type ColorBy = 'molecule' | 'chain' | 'single' | 'element'
@@ -53,7 +54,10 @@ export const DEFAULT_APPEARANCE: Appearance = {
   radiusScale: 1,
 }
 
-/** Illustrate's usual radii in Å: carbon 1.6, sulfur 1.8, the rest 1.5, hydrogens left out. */
+/**
+ * Radii in Å. Illustrate's usual ones are carbon 1.6, sulfur 1.8 and the rest 1.5, with hydrogens left out. Here
+ * phosphorus is 1.8 like sulfur, selenium 1.9, and hydrogens, when the user shows them, 1.1.
+ */
 export function radiusOf(element: string): number {
   switch (element) {
     case 'C':

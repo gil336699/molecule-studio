@@ -15,6 +15,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   let badLines = 0
   const alts = new AltFilter()
   const polymerHet = new Set<string>(['MSE'])
+  const hetNames: Record<string, string> = {}
 
   // COMPND: MOL_ID: 1; MOLECULE: HEMOGLOBIN (DEOXY) (ALPHA CHAIN); CHAIN: A, C;
   let compnd = ''
@@ -64,6 +65,12 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
       titleParts.push(line.slice(10, 80).trim())
     } else if (rec === 'COMPND') {
       compnd += ' ' + line.slice(10, 80).trim()
+    } else if (rec === 'HETNAM') {
+      // Names of the ligands and ions; a long one continues on lines numbered from 2 in columns 9-10.
+      const code = line.slice(11, 14).trim()
+      const text = line.slice(15, 70).trim()
+      const prev = line.slice(8, 10).trim() ? hetNames[code] : undefined
+      if (code && text) hetNames[code] = prev ? (prev.endsWith('-') ? prev + text : `${prev} ${text}`) : text
     } else if (rec === 'MODRES') {
       // A modified residue written as HETATM still belongs to its chain (for example SEP, phosphoserine).
       const name = line.slice(12, 15).trim()
@@ -129,6 +136,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     modelCount: Math.max(1, modelCount),
     warnings,
     notes,
+    hetNames,
   })
 }
 
@@ -180,15 +188,17 @@ export function tidyName(name: string): string {
   // Names already in mixed case ("GroEL", "Histone deacetylase 8") were written by people: keep them.
   if (!s || /[a-z]/.test(s)) return s
   let first = true
-  return s.replace(/[A-Z0-9']+/g, (word) => {
+  return s.replace(/[A-Z0-9']+/g, (word, at: number) => {
     const isFirst = first
     first = false
     // Codes: words with digits (HDAC8, E6V) and short words that aren't plain English (DNA, ATP, HBB).
     if (/\d/.test(word) || (word.length <= 3 && !STOP_WORDS.has(word))) return word
+    // A letter that ends the name names a variant, not an article: trichostatin A, coenzyme A.
+    if (word.length === 1 && !/[A-Z0-9]/.test(s.slice(at + 1))) return word
     const lower = word.toLowerCase()
     return isFirst ? lower[0].toUpperCase() + lower.slice(1) : lower
   })
 }
 
 /** Short English words that titles write in capitals but aren't codes. */
-const STOP_WORDS = new Set('A AN AND AS AT BY FOR FROM IN INTO OF ON OR THE TO VIA WITH ITS IS ARE BE NOT NEW TWO ONE ALL'.split(' '))
+const STOP_WORDS = new Set('A AN AND AS AT BY FOR FROM IN INTO OF ON OR THE TO VIA WITH ITS IS ARE BE NOT NEW TWO ONE ALL ION'.split(' '))

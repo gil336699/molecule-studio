@@ -71,11 +71,11 @@ The panel ends in a title block with the PDB ID (linked to RCSB), the atom count
 
 The sources for these specs, checked on 2026-12-07:
 
-- [Elsevier graphical abstracts](https://www.elsevier.com/researcher/author/tools-and-resources/graphical-abstract): at least 1328 × 531 px at 300 dpi, readable at 5 × 13 cm.
-- [Cell Press graphical abstract guide](https://www.cell.com/pb/assets/raw/shared/figureguidelines/GA_guide.pdf): 1200 × 1200 px at 300 dpi.
-- [Elsevier artwork types](https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-types): 500 dpi for combination art, meaning pictures with lines and lettering.
+- [Elsevier graphical abstracts](https://www.elsevier.com/researcher/author/tools-and-resources/graphical-abstract): at least 1328 × 531 px (width × height) at 300 dpi or more, as TIFF, EPS, PDF or MS Office files; it is shown in a 500 × 200 px box.
+- [Cell Press graphical abstract guide](https://www.cell.com/pb/assets/raw/shared/figureguidelines/GA_guide.pdf): 1200 × 1200 px at 300 dpi, with Arial lettering of 8 to 12 pt. The guide refused automated downloads on 2026-12-08, so this was read from copies of it; check the guide itself before you submit.
+- [Elsevier artwork types](https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-types): 300 dpi for halftones, 500 dpi for combination art (pictures with lines and lettering), 1000 dpi for line art.
 
-Column widths differ by journal, so check your journal's guide.
+Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lettering (6 pt at least), and Science 57, 121 and 184 mm. The presets suit most journals, but check yours.
 
 ### Files
 
@@ -149,7 +149,7 @@ Column widths differ by journal, so check your journal's guide.
 - **One plan for screen and file.** One function plans the export: its frame on the stage, its pixel size, and the size of a sheet unit on screen and in the file. The overlay (dimensions, scale bar, legend, view titles, title block) is one list of items. The stage draws it as SVG; the export paints it on a canvas for PNG and TIFF, or writes it as SVG. The stage shows the export truly, lettering size included.
 - **Exports.** Exports are rendered in tiles with a margin as wide as the shadows reach, supersampled 2×. While a picture is being made, the engine holds any change from the screen (a drag, a new look, a new molecule) until it is done, so every tile shows the same drawing.
 
-**An honest note on its limits.** This is a reimplementation of Illustrate's method, not Illustrate's code. On the HDAC8 picture the share of outline pixels was 5.0 % here against 5.5 % in the reference. The colour rule was measured on one Goodsell picture: one hue per molecule, carbon paler. Goodsell picks his colours by hand for each picture, so treat the presets as a start.
+**An honest note on its limits.** This is a reimplementation of Illustrate's method, not Illustrate's code. On the HDAC8 picture the share of outline pixels was 5.0 % here against 5.5 % in the reference. The colour rule and the default shadow, saturation and outline settings were measured on one picture in Goodsell's style: the HDAC plate of PDB-101 Molecule of the Month 285, drawn by Damanski, Munguía Salazar, Shah and Snape with Goodsell and Burley (2023). It gives one hue per molecule, carbon paler. Illustrate's own examples use other values (darker shadows, for one), and illustrators pick colours by hand for each picture, so treat the presets as a start.
 
 ## Known limits
 
@@ -171,6 +171,9 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
 - **Shadow reach.** Very large exports of small molecules with long shadows can need more room per tile than a graphics card holds; the app then asks for a smaller export or a shorter reach.
 - **Assemblies.** These are built per author chain. In an mmCIF file, an assembly row that copies only some label chains of an author chain (a ligand, say) copies the whole author chain.
 - **Spheres.** More than 3 million spheres are refused, to protect graphics memory.
+- **Occupancy.** Atoms are drawn whatever their occupancy, as the first alternate position of each residue. Atoms modelled at zero occupancy (often lysine side chains) are drawn like the rest, and parts modelled at half occupancy can overlap once an assembly is built: in 1A34 the RNA, modelled as two half-occupancy strands on each site, is drawn twice.
+- **Counts.** The molecule panel counts water as atoms, not molecules.
+- **Names.** Ligand names come from the file and are used in the legend when they are short; ions keep their element symbols. In a figure for a paper, check the legend against the paper: 1T64's sodium sites are monovalent-cation sites where potassium activates the enzyme ([Gantt et al. 2010](https://pmc.ncbi.nlm.nih.gov/articles/PMC2825397/)), so label them as modelled.
 - **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop.
 
 ## Development

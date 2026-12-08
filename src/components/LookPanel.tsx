@@ -93,7 +93,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
           <>
             <Slider
               label="Line weight"
-              tip="Width of Goodsell’s outline kernel, in screen pixels. 1 matches the PDB-101 pictures."
+              tip="Width of Illustrate’s outline kernel, in screen pixels. 1 matches the PDB-101 HDAC picture."
               value={r.lineWeight}
               min={0.5}
               max={3}
@@ -114,7 +114,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         <Check label="Shadows in crevices" tip="Atoms nearer you shade the surface below them, as in Goodsell’s pictures (Illustrate’s conical shadows)." checked={r.shadow.on} onChange={(v) => update((x) => ({ ...x, shadow: { ...x.shadow, on: v } }))} />
         <Slider
           label="Darkest"
-          tip="How dark the deepest crevices may get, as a share of the full colour. Goodsell uses 50 %."
+          tip="How dark the deepest crevices may get, as a share of the full colour. 50 % matches the PDB-101 HDAC picture; Illustrate’s own examples go darker."
           value={r.shadow.floor}
           min={0.1}
           max={0.95}
@@ -125,7 +125,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         />
         <Slider
           label="Reach"
-          tip="How far round each point the shadow looks for atoms above it, in ångströms. Goodsell’s is 2.5 Å."
+          tip="How far round each point the shadow looks for atoms above it, in ångströms. 2.5 Å matches the PDB-101 HDAC picture."
           value={r.shadow.reach}
           min={1}
           max={8}
@@ -139,7 +139,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
       <Section title="Colour">
         <Slider
           label="Strength"
-          tip="How strong the colours are (HSV saturation). Goodsell’s pastels are 60 %."
+          tip="How strong the colours are (HSV saturation). 60 % matches the pastels of the PDB-101 HDAC picture."
           value={a.saturation}
           min={0.15}
           max={1}
@@ -149,7 +149,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         />
         <Slider
           label="Carbon"
-          tip="Carbon atoms a little paler than the rest, so the atoms of each residue read apart. 80 % of the strength is Goodsell’s."
+          tip="Carbon atoms a little paler than the rest, so the atoms of each residue read apart. 80 % of the strength matches the PDB-101 HDAC picture and Illustrate’s examples."
           value={a.carbonSaturation}
           min={0.4}
           max={1}

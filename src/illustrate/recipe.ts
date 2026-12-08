@@ -13,7 +13,7 @@ export interface Recipe {
   /**
    * Which ink. 'drawing' is the line recipe of gil336699.github.io's 3D viewer: thin, even lines at steps in depth
    * (the Laplacian of depth) and at folds (a sudden change of facing), as in a technical drawing. 'illustrate' is
-   * Goodsell's graded outlines, as in the Molecule of the Month pictures.
+   * Illustrate's graded outlines, as in the Molecule of the Month pictures.
    */
   lines: 'drawing' | 'illustrate'
   ink: string
@@ -111,7 +111,7 @@ export const PRESETS: Record<PresetId, { name: string; tip: string; recipe: Reci
   },
   motm: {
     name: 'Molecule of the Month',
-    tip: 'Goodsell’s graded outlines, flat colours and soft crevice shadows, matched to the PDB-101 picture.',
+    tip: 'Illustrate’s graded outlines, flat colours and soft crevice shadows, matched to the PDB-101 HDAC picture.',
     recipe: { lines: 'illustrate', ink: '#000000', drawing: ONE_WEIGHT, ...ILLUSTRATE_LINES, lineWeight: 1, shadow: GOODSELL_SHADOW, fog: NO_FOG, background: '#ffffff' },
   },
   ink: {
@@ -137,6 +137,8 @@ export const PRESETS: Record<PresetId, { name: string; tip: string; recipe: Reci
       ink: '#000000',
       drawing: ONE_WEIGHT,
       ...ILLUSTRATE_LINES,
+      // Only the silhouette: the residue outlines' gap draws the outside edge; no lines between chains.
+      subunit: { ...ILLUSTRATE_LINES.subunit, on: false },
       contour: { on: true, low: 3, high: 10, depthMin: 0, depthMax: 1000 },
       lineWeight: 1,
       shadow: { ...GOODSELL_SHADOW, on: false },

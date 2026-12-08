@@ -2,7 +2,7 @@
 // suit; choosing a size sets the shape, width, height, resolution and file. Every value can still be changed after.
 //
 // Sources, checked 2026-12-07:
-// - Elsevier, graphical abstracts: at least 1328 x 531 px (w x h) at 300 dpi, readable at 5 x 13 cm; TIFF, EPS, PDF
+// - Elsevier, graphical abstracts: at least 1328 x 531 px (w x h) at 300 dpi or more, shown in a 500 x 200 px box; TIFF, EPS, PDF
 //   or MS Office files. https://www.elsevier.com/researcher/author/tools-and-resources/graphical-abstract
 // - Cell Press, graphical abstracts: 1200 x 1200 px at 300 dpi; TIFF, PDF or JPG.
 //   https://www.cell.com/pb/assets/raw/shared/figureguidelines/GA_guide.pdf
