@@ -1,0 +1,211 @@
+# Molecule Studio
+
+Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights. You can add redline dimensions, a scale bar, a legend and a title block. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
+
+**Live: https://gil336699.github.io/molecule-studio/**
+
+![Molecule Studio with HDAC8 (1T64) framed as a one-column paper figure](docs/app.png)
+
+| Paper figure, 85 mm at 600 dpi | Drawing sheet, A4 with the drawing set |
+| --- | --- |
+| ![1T64 exported as a one-column TIFF](docs/paper-figure.png) | ![1T64 as an A4 drawing set with title block](docs/drawing-set.png) |
+
+## Run
+
+You need Node 22 or later.
+
+```bash
+npm install
+npm run dev
+```
+
+Then open the address it prints (http://localhost:5173/). To try the production build: `npm run build`, then `npm run preview`.
+
+## Publish
+
+Every push to `main` builds the app and publishes it to GitHub Pages (`.github/workflows/pages.yml`). Pages was turned on once with `gh api -X POST repos/gil336699/molecule-studio/pages -f build_type=workflow`. The app is static files with relative paths (`base: './'`), so it also runs from any folder on any web server.
+
+## Layout
+
+The page is a drawing sheet in the style of gil336699.github.io:
+
+- **Title strip** across the top: the app, the sheet (the molecule's PDB ID and title, with a red dot when there are unsaved changes), status messages, and Open, Save, Export and **?**.
+- **The drawing**: the molecule in the drawing space. When the export isn't the whole stage, its frame is shown with crop marks and its size, and what lies outside is veiled. The marks inside it are drawn at their real size against the molecule.
+- **View strip** under the drawing: the view's number and name, the molecule's size along its own axes, the views (Front, Side, Top, Axo, Ligand), the drawing set, and Fit.
+- **Panel** to the right, in three tabs:
+  - **Molecule**: open a sample, fetch an entry by PDB ID or open a file; show or hide parts; colour; biological assembly.
+  - **Look**: style presets, lines, shadows and colour.
+  - **Sheet**: what the export is for, its size, the layout, the marks on the drawing, and the file.
+
+The panel ends in a title block with the PDB ID (linked to RCSB), the atom count, the screen scale and the style.
+
+## Help in the app
+
+- Every control has a tooltip that says what it does and gives its shortcut. Controls that can't be used say why.
+- The first visit opens a three-step quick start. **?** (or the ? key) lists every shortcut and the credits.
+- Hovering over the molecule names the atom under the pointer: residue, number and insertion code, atom, chain and molecule.
+- Opening or exporting reports in the title strip. Routine messages fade. Problems stay until the next action, and their advice fits the numbers (for example: "That's 18 000 × 12 000 px; browsers can't save images over 16384 px a side").
+- Before anything replaces unsaved work, the app asks in its own dialog. Leaving the page with unsaved changes asks too.
+
+## Workflow
+
+1. **Open a molecule.**
+   - Pick a sample.
+   - Type a PDB ID (such as 4HHB) and press Fetch: it downloads the entry's mmCIF from RCSB.
+   - Or open, or drop, a `.pdb`, `.ent`, `.cif` or `.mmcif` file, gzipped or not.
+2. **Turn it to the view you want.** Drag to turn it, press 1 to 4 for the principal views, or 5 to face the ligand.
+3. **Choose what the lines emphasise** (Look): every atom, each residue, or each chain. The outline stays heaviest, as in a technical drawing.
+4. **Choose what the export is for** (Sheet). Each use sets the size, the file and the marks; you can change any of them after.
+5. **Export** (⌘E). Save the project (⌘S) to open the same drawing again later. The project keeps the molecule file inside it when it came from your computer.
+
+## Feature reference
+
+### Export uses and sizes
+
+| Use | Sizes | File | Frame | Marks |
+| --- | --- | --- | --- | --- |
+| Paper figure | One column 85 mm · one and a half 120 mm · two columns 180 mm | TIFF, 600 dpi, 7 pt lettering, white | Cropped close round the molecule and its marks | Dimensions, scale bar, legend |
+| Abstract or slide | Elsevier abstract 1328 × 531 px · Cell Press abstract 1200 × 1200 px (TIFF, 300 dpi) · slide 16:9 1920 × 1080 px (PNG, 144 dpi) | TIFF or PNG | Fixed shape; frame the molecule in it, F fits | None |
+| Design asset | Cut-out 2000 or 6000 px wide (PNG) · layered SVG 4000 px | PNG or SVG, no background | Cropped close round the molecule | None |
+| Drawing sheet | A4 landscape 297 × 210 mm · A3 landscape 420 × 297 mm | PNG, 300 dpi | Fixed shape | All, with the title block |
+
+The sources for these specs, checked on 2026-12-07:
+
+- [Elsevier graphical abstracts](https://www.elsevier.com/researcher/author/tools-and-resources/graphical-abstract): at least 1328 × 531 px at 300 dpi, readable at 5 × 13 cm.
+- [Cell Press graphical abstract guide](https://www.cell.com/pb/assets/raw/shared/figureguidelines/GA_guide.pdf): 1200 × 1200 px at 300 dpi.
+- [Elsevier artwork types](https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-types): 500 dpi for combination art, meaning pictures with lines and lettering.
+
+Column widths differ by journal, so check your journal's guide.
+
+### Files
+
+| Format | What it holds |
+| --- | --- |
+| PNG | The framed drawing, with its resolution in a pHYs chunk so layout programs place it at its size. |
+| TIFF | The same, compressed without loss (Deflate with the horizontal predictor), RGB, or RGBA for cut-outs, with its resolution. |
+| SVG | Each kind of mark (dimensions, scale bar, legend, view titles, title block) as vector lines and text on its own Inkscape, Illustrator or Affinity layer, over the molecule picture. Prints carry their size in mm or in. |
+| SVG, molecule in layers | The molecule as four pictures on their own layers: flat colour, shadow (black, its opacity the darkening), depth fade and lines. Stacked with normal blending they give the drawing back: on average within 0.24 of a level in 255, measured on 1T64. |
+| Project (`.molecule.json`) | The molecule (by sample, PDB ID, or the file itself), every look, sheet and export setting, and the view. Old project files open with today's defaults for anything new. Bad values are dropped, and a file that can't be opened says why. |
+
+### Styles (Look)
+
+| Style | Lines | Shadows |
+| --- | --- | --- |
+| Technical drawing | Technical-drawing lines: outline heaviest, then the lines between chains, then folds and steps in depth inside | Goodsell's cone shadows |
+| Molecule of the Month | Illustrate's contour, subunit and residue outlines, as on PDB-101 | Cone shadows |
+| Black and white | Ink outlines round every atom on white, after Goodsell and Olson 1992 | None |
+| Flat silhouette | Colour and one outline round the molecule, for icons and small sizes | None |
+| Deep shadows and fog | Technical-drawing lines | Darker, longer shadows, and atoms that fade toward the back, for big complexes |
+
+## Controls
+
+| Tab | Section | Controls |
+| --- | --- | --- |
+| Molecule | Molecule | Samples, PDB ID and Fetch, Open a file |
+| | Parts | A row per molecule (or per chain): show, colour, name. Ligands, ions, water and hydrogens |
+| | Colours | By molecule, chain, one colour or element; single hue; reset colours |
+| | Biological assembly | The atoms as written, or an assembly the file defines, such as a 60-copy virus shell |
+| Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed) |
+| | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline |
+| | Shadows | On or off, darkest, reach |
+| | Colour | Strength, carbon, fade toward the back, ink colour, background colour |
+| Sheet | Export for | Paper figure, abstract or slide, design asset, drawing sheet; size; Export; Save project |
+| | Layout | One view or the drawing set (top, front, right side and axonometric in third-angle projection, at one scale) |
+| | On the drawing | Dimensions, scale bar, legend, title block; lengths in Å or nm |
+| | Size and file | Format; frame (fit molecule, fixed size, whole view); width and unit (mm, in, px); height; resolution; lettering in pt; scale; line weight (as on screen, or 0.10 to 0.35 mm); no background; molecule in layers |
+
+## Keyboard shortcuts
+
+| Keys | Does |
+| --- | --- |
+| Drag | Turn the molecule |
+| Shift-drag, right-drag, two fingers | Move it |
+| Scroll, pinch | Zoom about the pointer |
+| Double-click | Fit it in the frame |
+| ← → ↑ ↓ | Turn by 10° |
+| Shift ← → ↑ ↓ | Move |
+| + − | Zoom |
+| 1 2 3 4 | Front, side, top, axonometric |
+| 5 | Turn the ligand to face you |
+| S | One view or the drawing set |
+| F | Fit |
+| D B L T | Dimensions, scale bar, legend, title block |
+| ⌘O | Open a file |
+| ⌘S | Save the project |
+| ⌘E | Export |
+| ? | Help |
+
+## How it works
+
+- **Reading files.** A Web Worker reads PDB and mmCIF files (gzipped or not) into flat typed arrays. It keeps the first model, and keeps one alternate location of each residue. Residues are counted by chain, number, insertion code and name. Each atom is sorted into protein, nucleic acid, ligand, ion or water; modified residues such as phosphoserine count as part of their chain. Biological assemblies are built from the file's operators.
+- **Drawing.** three.js draws every atom as a sphere impostor into a float G-buffer (depth, atom, normal), at twice the screen's resolution or more. Then three passes:
+  - **Shadows.** Goodsell's cone shadows are sampled over the 316-point grid Illustrate uses.
+  - **Lines.**
+    - The drawing model inks steps in depth and folds in facing, grouped by atom, residue or chain.
+    - The lines between chains are drawn wider.
+    - A jump-flood pass gives the round-cornered outside outline, the heaviest line, after Kulkarni's variable line weights.
+    - The Illustrate model reimplements its contour, subunit and residue outlines.
+  - **Compose.** Flat colour, shadow and depth fade, then ink. The result is averaged down by area.
+- **One plan for screen and file.** One function plans the export: its frame on the stage, its pixel size, and the size of a sheet unit on screen and in the file. The overlay (dimensions, scale bar, legend, view titles, title block) is one list of items. The stage draws it as SVG; the export paints it on a canvas for PNG and TIFF, or writes it as SVG. The stage shows the export truly, lettering size included.
+- **Exports.** Exports are rendered in tiles with a margin as wide as the shadows reach, supersampled 2×. While a picture is being made, the engine holds any change from the screen (a drag, a new look, a new molecule) until it is done, so every tile shows the same drawing.
+
+**An honest note on its limits.** This is a reimplementation of Illustrate's method, not Illustrate's code. On the HDAC8 picture the share of outline pixels was 5.0 % here against 5.5 % in the reference. The colour rule was measured on one Goodsell picture: one hue per molecule, carbon paler. Goodsell picks his colours by hand for each picture, so treat the presets as a start.
+
+## Known limits
+
+Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 1426 px drawing:
+
+| Molecule | Spheres | Opens in | Final draw | Draft (while turning) |
+| --- | --- | --- | --- | --- |
+| 1T64 HDAC8 | 5,706 | 0.43 s | 9.7 ms | 7.4 ms |
+| 1AON GroEL–GroES | 58,870 atoms | 0.97 s (fetched) | 11.1 ms | 8.3 ms |
+| 1A34 virus shell, 60 copies | 94,620 | 0.52 s | 11.5 ms | 8.4 ms |
+
+| Export | Pixels | Time |
+| --- | --- | --- |
+| Paper figure, 85 mm at 600 dpi, TIFF | 2008 × 1583 | 0.3 s |
+| Paper figure, 180 mm at 600 dpi, TIFF | 4252 × 2830 | 1.1 s |
+| Cut-out, 6000 px wide, PNG | 6000 × 3411 | 1.4 s |
+
+- **Image size.** Browsers can't save images over 16384 px a side or about 134 million pixels; the app says so before you export.
+- **Shadow reach.** Very large exports of small molecules with long shadows can need more room per tile than a graphics card holds; the app then asks for a smaller export or a shorter reach.
+- **Assemblies.** These are built per author chain. In an mmCIF file, an assembly row that copies only some label chains of an author chain (a ligand, say) copies the whole author chain.
+- **Spheres.** More than 3 million spheres are refused, to protect graphics memory.
+- **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop.
+
+## Development
+
+```bash
+npm run dev        # the app, with hot reload
+npm test           # unit tests (Vitest)
+npm run lint       # ESLint, zero warnings
+npm run build      # type-check and build into dist/
+```
+
+| Folder | Holds |
+| --- | --- |
+| `src/molecule/` | Reading PDB and mmCIF, the structure, appearance (colours, radii, the draw list), principal axes |
+| `src/illustrate/` | Recipes: the look's settings and the style presets |
+| `src/render/` | The WebGL engine and its shaders |
+| `src/lib/` | File formats (PNG, TIFF, SVG, project), units, marks, the sheet plan and overlay, the drawing set, export uses |
+| `src/worker/` | The file-reading worker and its messages |
+| `src/app/` | Samples, fetching from RCSB, descriptions of molecules for the panel and hover |
+| `src/components/` | The interface |
+| `test-fixtures/` | Small real files for the tests |
+| `local/` | Not in git: QA scripts and private files |
+
+### Sample structures
+
+All PDB data are free of copyright (CC0 1.0).
+
+| Entry | Molecule | Reference |
+| --- | --- | --- |
+| 1T64 | Human HDAC8 with trichostatin A | Somoza JR et al. (2004) *Structure* |
+| 4HHB | Deoxy human haemoglobin | Fermi G, Perutz MF, Shaanan B, Fourme R (1984) *J Mol Biol* |
+| 1CRN | Crambin | Teeter MM (1984) *PNAS* |
+| 1BNA | B-DNA dodecamer | Drew HR et al. (1981) *PNAS* |
+| 1A34 | Satellite tobacco mosaic virus | Larson SB, Day J, Greenwood A, McPherson A (1998) *J Mol Biol* |
+
+## License
+
+MIT; see [LICENSE](LICENSE). Credits for Illustrate, the colour rule, the line recipe and the sample data are in [NOTICE.md](NOTICE.md).

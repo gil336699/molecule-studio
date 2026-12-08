@@ -391,7 +391,7 @@ export default function App() {
 
   /** The export as the stage frames it: its size, crop and marks. */
   const plan = useMemo(() => (list ? planExport({ list, recipe, view, stage: frame, sheet, options: exportOptions, legend }) : null), [list, recipe, view, frame, sheet, exportOptions, legend])
-  const exportPxPerA = plan && list && axes ? exportScale(plan, view, sheet, list, axes) : 0
+  const exportPxPerA = plan && list && axes ? exportScale(plan, view, sheet, list, axes, legend) : 0
   const scaleText = scaleLabel(exportPxPerA, exportOptions)
   const title = info?.title ?? 'No molecule open'
   const viewTitle = sheet.layout === 'set' ? 'Drawing set' : VIEW_NAME[viewName]

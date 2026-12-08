@@ -45,8 +45,8 @@ export function planExport(req: Pick<SheetRequest, 'list' | 'recipe' | 'view' | 
 }
 
 /** Pixels per ångström in the export. */
-export function exportScale(plan: SheetPlan, view: ViewState, sheet: SheetOptions, list: DrawList, axes: number[][]): number {
-  return sheet.layout === 'set' ? setCells(list, axes, plan.width, plan.pictureHeight, plan.unit).scale : view.scale * plan.zoom
+export function exportScale(plan: SheetPlan, view: ViewState, sheet: SheetOptions, list: DrawList, axes: number[][], legend: LegendRow[]): number {
+  return sheet.layout === 'set' ? setCells(list, axes, plan.width, plan.pictureHeight, plan.unit, sheet.legend ? legendSize(legend) : undefined).scale : view.scale * plan.zoom
 }
 
 const MIME = { png: 'image/png', tiff: 'image/tiff', svg: 'image/svg+xml' } as const
@@ -108,7 +108,7 @@ export async function buildSheet(req: SheetRequest, plan: SheetPlan): Promise<It
   const passes = o.format === 'svg' && o.layers ? [1, 2, 3, 4] : [0]
   const date = localDate()
   if (sheet.layout === 'set') {
-    const set = setCells(list, req.axes, width, ph, u)
+    const set = setCells(list, req.axes, width, ph, u, sheet.legend ? legendSize(req.legend) : undefined)
     let done = 0
     for (const c of set.cells) {
       const pw = Math.max(1, Math.round(c.w))

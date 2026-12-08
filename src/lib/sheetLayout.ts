@@ -255,9 +255,13 @@ export function overlayItems(o: OverlayInput): Item[] {
   return items
 }
 
-/** The drawing set's cells for a plan, in output px (or, with the stage's unit, in stage px). */
-export function setCells(list: { position: Float32Array; radius: Float32Array; count: number }, axes: number[][], width: number, pictureHeight: number, unit: number) {
-  return layoutSet(list.position, list.radius, list.count, axes, width, Math.max(1, pictureHeight), unit)
+/**
+ * The drawing set's cells for a plan, in output px (or, with the stage's unit, in stage px). With a legend, the
+ * top-right view keeps room for it, so the legend in that corner stays clear of the view and its dimensions.
+ */
+export function setCells(list: { position: Float32Array; radius: Float32Array; count: number }, axes: number[][], width: number, pictureHeight: number, unit: number, legend: { h: number } = { h: 0 }) {
+  const reserve = legend.h ? (14 + legend.h + 10) * unit : 0
+  return layoutSet(list.position, list.radius, list.count, axes, width, Math.max(1, pictureHeight), unit, reserve)
 }
 
 const MARK_LAYER: Record<Mark['role'], Layer> = {

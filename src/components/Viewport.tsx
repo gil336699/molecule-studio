@@ -254,7 +254,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       const { plan } = planFor(view.current)
       const p = plan.picture
       const su = plan.screenUnit
-      const set = layoutCells(list, axes, p.w, p.h, su)
+      const set = layoutCells(list, axes, p.w, p.h, su, latest.current.sheet.legend ? legendSize(latest.current.legend) : undefined)
       setSetBusy(true)
       const screenRecipe = cloneRecipe(recipe)
       // Images count lines in their own pixels; these are device pixels, so the lines keep their screen weight.

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { PRESETS, cloneRecipe } from '../illustrate/recipe'
 import { chooseSize, chooseUse, SIZES, sizeOf } from './exportPresets'
 import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, SCHEMA, type ExportOptions, type SheetOptions } from './project'
-import { fitView, legendSize, overlayItems, planSheet, type PlanInput } from './sheetLayout'
+import { fitView, legendSize, overlayItems, planSheet, setCells, type PlanInput } from './sheetLayout'
 import { encodeTiff } from './tiff'
 import { sheetMarks } from './marks'
 import type { Item } from './scene'
@@ -194,5 +194,34 @@ describe('scale bar labels', () => {
   it('leaves the half way label out where it would run into the others', () => {
     // A 20 Å bar 40 px long: "10" would sit between "0" and "20 Å" with no room.
     expect(labels(200, 2)).toEqual(['0', '20 Å'])
+  })
+})
+
+describe('drawing set with a legend', () => {
+  it('fits the top-right view below the legend, clear of it', () => {
+    // A round cloud in a wide frame, so every view is as tall as its cell allows and the legend would touch it.
+    const n = 200
+    const position = new Float32Array(n * 3)
+    const radius = new Float32Array(n).fill(1.5)
+    for (let i = 0; i < n; i++) {
+      const t = (i / n) * Math.PI * 2 * 7
+      const z = (i / n) * 2 - 1
+      const r = Math.sqrt(1 - z * z) * 20
+      position.set([Math.cos(t) * r, Math.sin(t) * r, z * 20], i * 3)
+    }
+    const axes = [
+      [1, 0, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ]
+    const chains = ['A', 'B', 'C', 'D'].map((c) => ({ name: `Chain ${c}`, colors: ['#3366cc'] }))
+    const legend = legendSize(chains)
+    const set = setCells({ position, radius, count: n }, axes, 1600, 600, 1, legend)
+    const cell = set.cells.find((c) => c.number === 2)!
+    const top = cell.picture / 2 - (cell.box.maxY - cell.pan[1]) * set.scale
+    const bottom = cell.picture / 2 - (cell.box.minY - cell.pan[1]) * set.scale
+    // The legend's foot, in the cell: its top edge (14 px down) plus its height. The view still fits its cell.
+    expect(top).toBeGreaterThan(14 + legend.h)
+    expect(bottom).toBeLessThan(cell.picture)
   })
 })
