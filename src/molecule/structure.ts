@@ -25,6 +25,20 @@ export interface Entity {
   kind: 'polymer' | 'other'
 }
 
+/**
+ * A helix or strand as the file records it (PDB HELIX and SHEET, mmCIF struct_conf and struct_sheet_range), by the
+ * author's chain id and residue numbers, ends included.
+ */
+export interface SecondaryRange {
+  /** 1 helix, 2 strand (SS in secondary.ts). */
+  kind: 1 | 2
+  chain: string
+  start: number
+  startIns: string
+  end: number
+  endIns: string
+}
+
 /** One biological assembly: groups of chains, each copied by a list of 3 x 4 operator matrices (row major). */
 export interface Assembly {
   id: string
@@ -70,6 +84,8 @@ export interface Structure {
   hetNames: Record<string, string>
   /** The membrane, when the file marks it (OPM) or its lipids form a bilayer. */
   membrane: Membrane | null
+  /** The helices and strands the file records; empty when it has none, and then they are worked out. */
+  secondary: SecondaryRange[]
   /**
    * A coarse-grained model (Martini): each bead stands for about four heavy atoms, and its "element" is only the
    * first letter of a bead name.
@@ -277,6 +293,7 @@ export class StructureBuilder {
     hetNames?: Record<string, string>
     /** A membrane the file marks (OPM's dummy atoms), which wins over one found from lipids. */
     membrane?: Membrane | null
+    secondary?: SecondaryRange[]
   }): Structure {
     const n = this.count
     const resNames = this.resNames.values
@@ -345,6 +362,7 @@ export class StructureBuilder {
       notes,
       hetNames: meta.hetNames ?? {},
       membrane,
+      secondary: meta.secondary ?? [],
       coarse,
       solventIons,
     }

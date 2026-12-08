@@ -1,7 +1,7 @@
 // Reads the fixed-column PDB format (wwPDB format 3.3). Keeps the first model of an ensemble and the first
 // alternate location of each atom, reads biological assemblies (REMARK 350) and molecule names (COMPND).
 import { membraneFromDummies } from './membrane'
-import { AltFilter, StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
+import { AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
 
 export class ParseError extends Error {}
 
@@ -17,6 +17,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   const alts = new AltFilter()
   const polymerHet = new Set<string>(['MSE'])
   const hetNames: Record<string, string> = {}
+  const secondary: SecondaryRange[] = []
   // OPM's membrane boundaries: dummy atoms N (inner side) and O (outer side), residue DUM.
   const inner: [number, number, number][] = []
   const outer: [number, number, number][] = []
@@ -83,6 +84,18 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
       const text = line.slice(15, 70).trim()
       const prev = line.slice(8, 10).trim() ? hetNames[code] : undefined
       if (code && text) hetNames[code] = prev ? (prev.endsWith('-') ? prev + text : `${prev} ${text}`) : text
+    } else if (rec === 'HELIX ' || rec === 'SHEET ') {
+      // HELIX: chain in column 20, residues in 22-25 and 34-37 with insertion codes after; SHEET: chain in 22, residues 23-26 and 34-37.
+      const helix = rec === 'HELIX '
+      const range: SecondaryRange = {
+        kind: helix ? 1 : 2,
+        chain: line[helix ? 19 : 21] ?? ' ',
+        start: parseInt(line.slice(helix ? 21 : 22, helix ? 25 : 26), 10),
+        startIns: (line[helix ? 25 : 26] ?? '').trim(),
+        end: parseInt(line.slice(33, 37), 10),
+        endIns: (line[37] ?? '').trim(),
+      }
+      if (Number.isFinite(range.start) && Number.isFinite(range.end)) secondary.push(range)
     } else if (rec === 'MODRES') {
       // A modified residue written as HETATM still belongs to its chain (for example SEP, phosphoserine).
       const name = line.slice(12, 15).trim()
@@ -152,6 +165,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     notes,
     hetNames,
     membrane,
+    secondary,
   })
 }
 

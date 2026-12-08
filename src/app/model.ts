@@ -1,5 +1,6 @@
 // What the panels show about a molecule, worked out once per file: its parts (molecules and chains), the legend,
 // the text shown on hover, and its size along its own axes. Plain TypeScript, so it can be tested.
+import type { Fill } from '../illustrate/recipe'
 import { groupHue, hsvToRgb, type Appearance, type DrawList } from '../molecule/appearance'
 import { HIGHLIGHT_SATURATION, highlightLabel, MUTED, type Emphasis } from '../molecule/highlight'
 import { tidyName } from '../molecule/pdb'
@@ -111,8 +112,9 @@ const ELEMENT_LEGEND: [string, string, string][] = [
  * The legend: what each colour in the picture is, for what is shown. Highlighted residues follow: by number when
  * they have balloons, by name when they have no callout (a note or label already names them on the drawing).
  */
-export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance, emphasis?: Emphasis): LegendRow[] {
-  const rows = baseRows(s, info, a)
+export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance, emphasis?: Emphasis, fill: Fill = 'colour'): LegendRow[] {
+  // A white fill shows no colour but the highlights', so only they need a key.
+  const rows = fill === 'white' ? [] : baseRows(s, info, a)
   if (!emphasis) return rows
   // Muted colours, as drawn: paler toward white.
   if (emphasis.mute)

@@ -34,6 +34,12 @@ describe('highlight colours', () => {
     expect(n).toBe(7)
   })
 
+  it('marks the residue’s atoms to keep their colour on a white fill, and no others', () => {
+    const marked = buildDrawList(crn, DEFAULT_APPEARANCE, undefined, emphasis)
+    for (let k = 0; k < plain.count; k++) expect(marked.spot?.[k]).toBe(inRes(k) ? 1 : 0)
+    expect(plain.spot?.every((v) => v === 0)).toBe(true)
+  })
+
   it('pales every other atom toward white when asked, and not the residue', () => {
     const marked = buildDrawList(crn, DEFAULT_APPEARANCE, undefined, emphasis)
     const muted = buildDrawList(crn, DEFAULT_APPEARANCE, undefined, { ...emphasis, mute: true })
@@ -51,6 +57,12 @@ describe('the legend with highlights', () => {
     const base = legendRows(crn, info, DEFAULT_APPEARANCE)
     const rows = legendRows(crn, info, DEFAULT_APPEARANCE, { highlights: hs, mute: false, style: 'note' })
     expect(rows.slice(base.length).map((r) => [r.name, r.number])).toEqual([['Pro22', undefined]])
+  })
+
+  it('keys only the highlights on a white fill, which shows no other colour', () => {
+    const rows = legendRows(crn, info, DEFAULT_APPEARANCE, { highlights: hs, mute: false, style: 'note' }, 'white')
+    expect(rows.map((r) => r.name)).toEqual(['Pro22'])
+    expect(legendRows(crn, info, DEFAULT_APPEARANCE, undefined, 'white')).toEqual([])
   })
 
   it('numbers balloons in the legend as on the drawing', () => {

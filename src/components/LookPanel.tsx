@@ -1,5 +1,5 @@
 // The Look tab: the drawing style, what the lines emphasise and how heavy they are, the shadows, and the colours.
-import { DEEP_FOR, DETAIL_NAMES, DETAILS, PRESETS, type Detail, type PresetId, type Recipe } from '../illustrate/recipe'
+import { DEEP_FOR, DETAIL_NAMES, DETAILS, PRESETS, type Detail, type Fill, type PresetId, type Recipe } from '../illustrate/recipe'
 import type { Appearance } from '../molecule/appearance'
 import { Check, Section, Seg, Slider } from './controls'
 
@@ -20,6 +20,9 @@ const DETAIL_TIPS: Record<Detail, string> = {
 }
 
 const PRESET_ORDER: PresetId[] = ['drawing', 'motm', 'ink', 'flat', 'deep']
+
+const FIT_TIP =
+  'Thin the lines where the parts drawn are too small on screen to hold them (a big assembly, a far zoom, thin sticks), so the ink never fills the drawing in. The line weight above is the most they ever get; close up nothing changes.'
 
 export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, appearance: a, updateAppearance }: Props) {
   const drawing = r.lines === 'drawing'
@@ -58,6 +61,9 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
               format={(v) => `${v.toFixed(2)} px`}
               onChange={(v) => update((x) => ({ ...x, lineWeight: v }))}
             />
+            <div className="stack" style={{ marginBottom: 6 }}>
+              <Check label="Fit lines to the size" tip={FIT_TIP} checked={r.lineFit !== false} onChange={(v) => update((x) => ({ ...x, lineFit: v }))} />
+            </div>
             <Slider
               label={<span className="term">Outline</span>}
               tip="Weight of the outline round the whole molecule, as a multiple of the inside lines. Technical illustrators use about 2.5 (0.35 mm against 0.18 mm)."
@@ -105,6 +111,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
               <Check label="Contour lines" tip="Lines where the surface steps in depth: round atoms and over edges (Illustrate’s contour outlines)." checked={r.contour.on} onChange={(v) => update((x) => ({ ...x, contour: { ...x.contour, on: v } }))} />
               <Check label="Chain lines" tip="Lines where one chain meets another, and round the whole molecule (Illustrate’s subunit outlines)." checked={r.subunit.on} onChange={(v) => update((x) => ({ ...x, subunit: { ...x.subunit, on: v } }))} />
               <Check label="Outline" tip="The line round the whole molecule against the background (Illustrate’s residue outlines, which also draw it)." checked={r.residue.on} onChange={(v) => update((x) => ({ ...x, residue: { ...x.residue, on: v } }))} />
+              <Check label="Fit lines to the size" tip={FIT_TIP} checked={r.lineFit !== false} onChange={(v) => update((x) => ({ ...x, lineFit: v }))} />
             </div>
           </>
         )}
@@ -137,9 +144,21 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
       </Section>
 
       <Section title="Colour">
+        <div className="label-row">Fill</div>
+        <Seg<Fill>
+          label="What fills the shapes"
+          full
+          options={[
+            { value: 'colour', label: 'Colour', tip: 'The molecule’s colours under the ink, set on the Molecule tab.' },
+            { value: 'white', label: 'White', tip: 'White paper with the ink alone, as in Goodsell and Olson’s black and white illustrations. Highlighted residues keep their colours.' },
+          ]}
+          value={r.fill}
+          onChange={(f) => update((x) => ({ ...x, fill: f }))}
+        />
         <Slider
           label="Strength"
-          tip="How strong the colours are (HSV saturation). 60 % matches the pastels of the PDB-101 HDAC picture."
+          tip={r.fill === 'white' ? 'The fill is white, so only highlighted residues show colour, at their own strength.' : 'How strong the colours are (HSV saturation). 60 % matches the pastels of the PDB-101 HDAC picture.'}
+          disabled={r.fill === 'white'}
           value={a.saturation}
           min={0.15}
           max={1}

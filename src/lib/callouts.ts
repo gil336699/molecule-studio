@@ -48,20 +48,22 @@ export function calloutAnchors(s: Structure, list: DrawList, rotation: readonly 
     vz[i] = r2[0] * px + r2[1] * py + r2[2] * pz
   }
   const of = highlightOfAtoms(s, highlights)
+  // What is drawn: under a cartoon, a residue is its piece of ribbon (on its CA) and its other atoms aren't there.
+  const radius = list.rep?.reach ?? list.radius
   // Lipids the cutaway takes away cover nothing.
   const cut = cutAway(list, rotation)
   const anchors: Anchor[] = []
   shown.forEach(({ h, k }, order) => {
     const mine: number[] = []
-    for (let i = 0; i < n; i++) if (of[list.atom[i]] === k) mine.push(i)
+    for (let i = 0; i < n; i++) if (of[list.atom[i]] === k && radius[i] > 0) mine.push(i)
     if (!mine.length) return
     // Nearest the viewer first (+z faces the viewer).
-    mine.sort((a, b) => vz[b] + list.radius[b] - (vz[a] + list.radius[a]))
+    mine.sort((a, b) => vz[b] + radius[b] - (vz[a] + radius[a]))
     const covered = (a: number) => {
-      const front = vz[a] + list.radius[a]
+      const front = vz[a] + radius[a]
       for (let i = 0; i < n; i++) {
-        if (of[list.atom[i]] === k || (cut && cut[i])) continue
-        const r = list.radius[i]
+        if (of[list.atom[i]] === k || (cut && cut[i]) || !radius[i]) continue
+        const r = radius[i]
         const dx = vx[i] - vx[a]
         const dy = vy[i] - vy[a]
         const d2 = dx * dx + dy * dy
@@ -80,12 +82,12 @@ export function calloutAnchors(s: Structure, list: DrawList, rotation: readonly 
     let hi = -Infinity
     for (const i of mine) {
       if ((vx[i] - vx[a]) ** 2 + (vy[i] - vy[a]) ** 2 + (vz[i] - vz[a]) ** 2 > 144) continue
-      top = Math.max(top, vy[i] + list.radius[i])
-      lo = Math.min(lo, vx[i] - list.radius[i])
-      hi = Math.max(hi, vx[i] + list.radius[i])
+      top = Math.max(top, vy[i] + radius[i])
+      lo = Math.min(lo, vx[i] - radius[i])
+      hi = Math.max(hi, vx[i] + radius[i])
     }
     const name = residueName(s.resNames[s.resName[first]], s.resSeq[first], h.insCode)
-    anchors.push({ x: vx[a], y: vy[a], r: list.radius[a], top, middle: (lo + hi) / 2, hidden: pick === undefined, label: h.label.trim() || name, number: order + 1, hue: h.hue })
+    anchors.push({ x: vx[a], y: vy[a], r: radius[a], top, middle: (lo + hi) / 2, hidden: pick === undefined, label: h.label.trim() || name, number: order + 1, hue: h.hue })
   })
   return anchors
 }

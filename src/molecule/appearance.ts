@@ -8,6 +8,7 @@
 // within 3 levels.
 import { HIGHLIGHT_SATURATION, highlightOfAtoms, MUTED, type Emphasis } from './highlight'
 import type { Membrane } from './membrane'
+import type { RepGeometry, RepKind } from './representation'
 import { BEAD_RADIUS, KIND, type Structure } from './structure'
 
 export type ColorBy = 'molecule' | 'chain' | 'single' | 'element'
@@ -44,6 +45,8 @@ export interface Appearance {
   /** Biological assembly to build, or '' for the atoms as written in the file. */
   assembly: string
   radiusScale: number
+  /** How the protein and nucleic acid are drawn (see molecule/representation). Spacefill is Goodsell's. */
+  representation: RepKind
 }
 
 /** Goodsell-style hues, ordered so neighbours in the list contrast. Green (120) is kept for ligands. */
@@ -70,6 +73,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   hiddenChains: [],
   assembly: '',
   radiusScale: 1,
+  representation: 'spacefill',
 }
 
 /**
@@ -121,6 +125,8 @@ export interface DrawList {
   radius: Float32Array
   /** rgba per sphere, 0-255. */
   color: Uint8Array
+  /** 1 per sphere of a highlighted residue, which keeps its colour when the look's fill is white; absent: none. */
+  spot?: Uint8Array
   /** Subunit per sphere, from 1 (0 is the background). A chain in each assembly copy is its own subunit. */
   subunit: Float32Array
   residue: Float32Array
@@ -139,6 +145,8 @@ export interface DrawList {
   cut?: Float32Array
   /** The protein's middle, which the cutaway's plane passes through. */
   cutCenter?: [number, number, number]
+  /** How the atoms are drawn, when not as spacefill: which spheres show, at what size, and a mesh. */
+  rep?: RepGeometry
 }
 
 /** Hue for each molecule or chain, so the UI can show swatches that match the picture. */
@@ -202,6 +210,7 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
   const residue = new Float32Array(count)
   const atom = new Uint32Array(count)
   const copy = new Uint16Array(count)
+  const spot = new Uint8Array(count)
 
   // Colours per chain, per carbon or not.
   const chainColor = s.chains.map((_, ci) => {
@@ -268,6 +277,7 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
       color[j * 4 + 1] = Math.round(rgb[1] * 255)
       color[j * 4 + 2] = Math.round(rgb[2] * 255)
       color[j * 4 + 3] = 255
+      if (marked && marked[i] >= 0) spot[j] = 1
       const key = c * nChains + ci
       let sid = subunitIds.get(key)
       if (sid === undefined) {
@@ -297,7 +307,7 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
   }
   const membrane = s.membrane && !asm ? { ...s.membrane, center: [0, 1, 2].map((k) => s.membrane!.center[k] - center[k]) as [number, number, number] } : null
   const cutaway = a.cutaway && s.membrane?.planes === 'phosphate' ? cutawayOf(s, position, atom, copy, count) : null
-  return { count, position, radius, color, subunit, residue, atom, copy, center, extent, subunits, membrane, ...cutaway }
+  return { count, position, radius, color, spot, subunit, residue, atom, copy, center, extent, subunits, membrane, ...cutaway }
 }
 
 /**

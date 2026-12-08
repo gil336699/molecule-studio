@@ -2,7 +2,7 @@
 // Old files keep opening: every section is merged over today's defaults, so fields added later get their defaults,
 // and unknown or wrongly typed fields are dropped rather than breaking the app.
 import { DEFAULT_APPEARANCE, type Appearance } from '../molecule/appearance'
-import { cloneRecipe, PRESETS, type PresetId, type Recipe } from '../illustrate/recipe'
+import { cloneRecipe, FILLS, PRESETS, type Fill, type PresetId, type Recipe } from '../illustrate/recipe'
 import { DEFAULT_EMPHASIS, type Emphasis, type Highlight } from '../molecule/highlight'
 import type { ViewState } from '../render/renderer'
 import type { Unit } from './units'
@@ -135,8 +135,12 @@ export function parseProject(text: string): OpenedProject {
   const presetIds = [...Object.keys(PRESETS), 'custom']
   const appearance = merge(base.appearance, raw.appearance)
   appearance.colorBy = oneOf(appearance.colorBy, ['molecule', 'chain', 'single', 'element'], base.appearance.colorBy)
+  appearance.representation = oneOf(appearance.representation, ['spacefill', 'molecular', 'gaussian', 'cartoon', 'tube', 'pipes', 'ballstick', 'sticks'], base.appearance.representation)
   const recipe = merge(base.recipe, raw.recipe)
   recipe.lines = oneOf(recipe.lines, ['drawing', 'illustrate'], base.recipe.lines)
+  // Files from before 0.4.0 have no fill: their style's own (Black and white became white), else colour.
+  const styleFill = typeof raw.preset === 'string' && Object.hasOwn(PRESETS, raw.preset) ? PRESETS[raw.preset as PresetId].recipe.fill : base.recipe.fill
+  recipe.fill = oneOf((isObject(raw.recipe) ? raw.recipe.fill : undefined) as Fill, FILLS, styleFill)
   recipe.drawing.detail = oneOf(recipe.drawing.detail, ['atoms', 'residues', 'chains'], base.recipe.drawing.detail)
   const sheet = merge(base.sheet, raw.sheet)
   sheet.layout = oneOf(sheet.layout, ['single', 'set'], base.sheet.layout)

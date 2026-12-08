@@ -17,6 +17,12 @@ export interface Recipe {
    */
   lines: 'drawing' | 'illustrate'
   ink: string
+  /**
+   * What fills the shapes: the molecule's colours, or white paper with the ink alone, as in Goodsell and Olson's
+   * black and white illustrations (J Mol Graph 1992, 10:235), which draw outlines, contours and hatched shading.
+   * Highlighted residues keep their colours either way.
+   */
+  fill: Fill
   /** The drawing lines. */
   drawing: {
     /** Depth step that inks a line, in Å (the Laplacian over one pixel's neighbours). */
@@ -58,6 +64,11 @@ export interface Recipe {
    * 5 x 5 pixel kernel on the image supersampled 2x, as in the reference.
    */
   lineWeight: number
+  /**
+   * Thin the lines where the parts drawn are too small to hold them (a big assembly, a far zoom, sticks), so the
+   * ink never fills a drawing in; see render/lineWeights. Off keeps every weight as set.
+   */
+  lineFit: boolean
   /** Soft shadows cast down into crevices by atoms nearer the viewer (Illustrate "conical shadows"). */
   shadow: {
     on: boolean
@@ -77,6 +88,8 @@ export interface Recipe {
   background: string
 }
 
+export type Fill = 'colour' | 'white'
+export const FILLS: Fill[] = ['colour', 'white']
 export type Detail = 'atoms' | 'residues' | 'chains'
 export const DETAILS: Detail[] = ['atoms', 'residues', 'chains']
 export const DETAIL_NAMES: Record<Detail, string> = { atoms: 'Every atom', residues: 'Each residue', chains: 'Each chain' }
@@ -107,23 +120,25 @@ export const PRESETS: Record<PresetId, { name: string; tip: string; recipe: Reci
   drawing: {
     name: 'Technical drawing',
     tip: 'Thin, even ink at every fold and outline, over Goodsell’s flat colours and soft crevice shadows.',
-    recipe: { lines: 'drawing', ink: '#111111', drawing: DRAWING, ...ILLUSTRATE_LINES, lineWeight: 1, shadow: GOODSELL_SHADOW, fog: NO_FOG, background: '#ffffff' },
+    recipe: { lines: 'drawing', ink: '#111111', fill: 'colour', drawing: DRAWING, ...ILLUSTRATE_LINES, lineWeight: 1, lineFit: true, shadow: GOODSELL_SHADOW, fog: NO_FOG, background: '#ffffff' },
   },
   motm: {
     name: 'Molecule of the Month',
     tip: 'Illustrate’s graded outlines, flat colours and soft crevice shadows, matched to the PDB-101 HDAC picture.',
-    recipe: { lines: 'illustrate', ink: '#000000', drawing: ONE_WEIGHT, ...ILLUSTRATE_LINES, lineWeight: 1, shadow: GOODSELL_SHADOW, fog: NO_FOG, background: '#ffffff' },
+    recipe: { lines: 'illustrate', ink: '#000000', fill: 'colour', drawing: ONE_WEIGHT, ...ILLUSTRATE_LINES, lineWeight: 1, lineFit: true, shadow: GOODSELL_SHADOW, fog: NO_FOG, background: '#ffffff' },
   },
   ink: {
     name: 'Black and white',
-    tip: 'Ink outlines round every atom on white, after Goodsell and Olson 1992.',
+    tip: 'Black ink alone on white: outlines round every atom and no colour, after Goodsell and Olson 1992 (without their hatched shading). Highlighted residues keep their colours.',
     recipe: {
       lines: 'illustrate',
       ink: '#000000',
+      fill: 'white',
       drawing: ONE_WEIGHT,
       ...ILLUSTRATE_LINES,
       contour: { on: true, low: 3, high: 10, depthMin: 0, depthMax: 1 },
       lineWeight: 1,
+      lineFit: true,
       shadow: { ...GOODSELL_SHADOW, on: false },
       fog: NO_FOG,
       background: '#ffffff',
@@ -135,12 +150,14 @@ export const PRESETS: Record<PresetId, { name: string; tip: string; recipe: Reci
     recipe: {
       lines: 'illustrate',
       ink: '#000000',
+      fill: 'colour',
       drawing: ONE_WEIGHT,
       ...ILLUSTRATE_LINES,
       // Only the silhouette: the residue outlines' gap draws the outside edge; no lines between chains.
       subunit: { ...ILLUSTRATE_LINES.subunit, on: false },
       contour: { on: true, low: 3, high: 10, depthMin: 0, depthMax: 1000 },
       lineWeight: 1,
+      lineFit: true,
       shadow: { ...GOODSELL_SHADOW, on: false },
       fog: NO_FOG,
       background: '#ffffff',
@@ -152,9 +169,11 @@ export const PRESETS: Record<PresetId, { name: string; tip: string; recipe: Reci
     recipe: {
       lines: 'drawing',
       ink: '#111111',
+      fill: 'colour',
       drawing: DRAWING,
       ...ILLUSTRATE_LINES,
       lineWeight: 1,
+      lineFit: true,
       shadow: { ...GOODSELL_SHADOW, reach: 4, floor: 0.25 },
       fog: { front: 1, back: 0.55, color: '#ffffff' },
       background: '#ffffff',

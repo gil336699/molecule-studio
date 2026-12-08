@@ -134,6 +134,9 @@ describe('project files', () => {
     p.appearance.hueOverrides = { 'entity:0': 28 }
     p.recipe.drawing.detail = 'chains'
     p.export.lineWeight = 0.18
+    p.appearance.representation = 'cartoon'
+    p.recipe.lineFit = false
+    p.recipe.fill = 'white'
     p.view = { rotation: [0, 0.6, 0, 0.8], pan: [3, -2], scale: 4.5 }
     p.viewName = 'free'
     const back = parseProject(serializeProject(p, '0.1.0'))
@@ -147,11 +150,29 @@ describe('project files', () => {
     expect(p.sheet.scaleBar).toBe(true)
     expect(p.recipe.drawing.outline).toBe(2.5)
     expect(p.export.lineWeight).toBe('view')
+    // Before 0.4.0: drawn as spheres, with lines fitted to the size.
+    expect(p.appearance.representation).toBe('spacefill')
+    expect(p.recipe.lineFit).toBe(true)
+    expect(p.recipe.fill).toBe('colour')
+  })
+
+  it('opens a Black and white project from before 0.4.0 on white, as that style now draws', () => {
+    const old = (preset: string) => JSON.stringify({ schema: 'molecule-studio.project', version: 1, source, preset, recipe: { lines: 'illustrate' } })
+    expect(parseProject(old('ink')).recipe.fill).toBe('white')
+    expect(parseProject(old('motm')).recipe.fill).toBe('colour')
+    expect(parseProject(old('custom')).recipe.fill).toBe('colour')
+    expect(parseProject(old('constructor')).recipe.fill).toBe('colour')
+    // A fill saved in the file wins over its style's.
+    const saved = JSON.stringify({ schema: 'molecule-studio.project', version: 1, source, preset: 'ink', recipe: { fill: 'colour' } })
+    expect(parseProject(saved).recipe.fill).toBe('colour')
   })
 
   it('drops wrongly typed values instead of breaking', () => {
-    const bad = JSON.stringify({ schema: 'molecule-studio.project', version: 1, source, recipe: { lineWeight: 'heavy', shadow: { floor: null, reach: 'view' } }, export: { width: -5, unit: 'cubits', lineWeight: 'view' } })
+    const bad = JSON.stringify({ schema: 'molecule-studio.project', version: 1, source, appearance: { representation: 'wireframe' }, recipe: { lineWeight: 'heavy', lineFit: 'yes', fill: 'grey', shadow: { floor: null, reach: 'view' } }, export: { width: -5, unit: 'cubits', lineWeight: 'view' } })
     const p = parseProject(bad)
+    expect(p.appearance.representation).toBe('spacefill')
+    expect(p.recipe.lineFit).toBe(true)
+    expect(p.recipe.fill).toBe('colour')
     expect(p.recipe.lineWeight).toBe(1)
     expect(p.recipe.shadow.floor).toBe(0.5)
     // 'view' is only for the export's line weight; a number setting never takes it.

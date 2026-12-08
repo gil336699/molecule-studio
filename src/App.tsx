@@ -2,6 +2,8 @@
 // controls down the right as a title block of sections, and a strip of views under the drawing.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildDrawList, DEFAULT_APPEARANCE, type Appearance } from './molecule/appearance'
+import { REP_NAMES, type RepGeometry } from './molecule/representation'
+import { buildInWorker, stopRepresentation } from './worker/repClient'
 import { faceRotation, principalAxes, viewRotation } from './molecule/axes'
 import { membraneAxes } from './molecule/membrane'
 import { KIND, type Structure } from './molecule/structure'
@@ -43,7 +45,8 @@ interface Doc {
 /** What to do once a new molecule is drawn: fit a named view, or restore a saved view. */
 type Pending = { viewName: ViewName; view?: ViewState }
 
-type Status = { text: string; tone: 'info' | 'warn' } | null
+/** A message in the title strip; one about a representation (`rep`, its key) goes once another is chosen. */
+type Status = { text: string; tone: 'info' | 'warn'; rep?: string } | null
 type Tab = 'molecule' | 'look' | 'sheet'
 
 const VIEW_NUMBER: Record<ViewName, string> = { front: '1', side: '2', top: '3', axo: '4', ligand: '5', residue: '6', free: '–' }
@@ -93,6 +96,60 @@ export default function App() {
     ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.cutaway, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
     : ''
   const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, emphasis) : null), [doc, appearance, emphasis])
+  // Cartoons, tubes, bonds and surfaces are built in a worker, since a surface of a large assembly takes seconds.
+  // The drawing shows spacefill until the build for this molecule, these atoms and this representation is in.
+  const repKind = appearance.representation
+  const surfaceColor = appearance.colorBy === 'element' ? 'atom' : 'residue'
+  const repKey = doc && repKind !== 'spacefill' ? [geometryKey, repKind, repKind === 'molecular' || repKind === 'gaussian' ? surfaceColor : ''].join('|') : ''
+  const [rep, setRep] = useState<{ key: string; geometry: RepGeometry } | null>(null)
+  const [repFailed, setRepFailed] = useState('')
+  const repJob = useRef('')
+  // Only a new way of drawing reports its build, so opening a file keeps its own message. The report waits for the
+  // build that finishes, if a change (a chain hidden) restarts it.
+  const repKindBuilt = useRef<string>('spacefill')
+  const repAsked = useRef(false)
+  useEffect(() => {
+    if (!repKey || !list || !doc) {
+      if (repJob.current) stopRepresentation()
+      repJob.current = ''
+      if (doc) repKindBuilt.current = repKind
+      repAsked.current = false
+      return
+    }
+    if (repJob.current === repKey) return
+    if (rep?.key === repKey) {
+      // Back to the one already built: nothing to build or report.
+      repKindBuilt.current = repKind
+      repAsked.current = false
+      return
+    }
+    repJob.current = repKey
+    if (repKindBuilt.current !== repKind) repAsked.current = true
+    repKindBuilt.current = repKind
+    const t0 = performance.now()
+    buildInWorker(doc.serial, doc.structure, list, repKind, { surfaceColor }).then(
+      (geometry) => {
+        if (repJob.current !== repKey) return
+        setRep({ key: repKey, geometry })
+        const s = (performance.now() - t0) / 1000
+        if (!repAsked.current) return
+        repAsked.current = false
+        const from = geometry.stats.secondary === 'file' ? ' Helices and strands as the file records them.' : geometry.stats.secondary === 'bonds' ? ' The file records no helices or strands, so they are worked out from the hydrogen bonds.' : ''
+        setStatus({ text: `Drawn as ${REP_NAMES[repKind].toLowerCase()}: ${geometry.stats.triangles.toLocaleString()} triangles in ${s < 1 ? `${Math.round(s * 1000)} ms` : `${s.toFixed(1)} s`}.${from}`, tone: 'info', rep: repKey })
+      },
+      (e: unknown) => {
+        if (repJob.current !== repKey) return
+        repJob.current = ''
+        setRepFailed(repKey)
+        setStatus({ text: `Couldn’t draw it as ${REP_NAMES[repKind].toLowerCase()}. ${e instanceof Error ? e.message : String(e)} It is drawn as spacefill.`, tone: 'warn', rep: repKey })
+      },
+    )
+  }, [repKey, list, doc, repKind, surfaceColor, rep])
+  const repBuilding = !!repKey && rep?.key !== repKey && repFailed !== repKey
+  const shownRep = rep && repKey && rep.key === repKey ? rep.geometry : null
+  const viewList = useMemo(() => (list && shownRep ? { ...list, rep: shownRep } : list), [list, shownRep])
+  const viewKey = shownRep ? repKey : geometryKey
+  const shownStatus = status?.rep !== undefined && status.rep !== repKey ? null : status
   // A membrane protein is drawn the way biologists do: the membrane level, its outer side up. An assembly's copies
   // are turned by its operators, so they keep the molecule's own axes.
   const membrane = structure?.membrane && !appearance.assembly ? structure.membrane : null
@@ -110,12 +167,12 @@ export default function App() {
     if (!doc) return []
     // A drawing set draws no callouts, so its legend names every highlighted residue.
     const e = sheet.layout === 'set' ? { ...emphasis, highlights: emphasis.highlights.map((h) => ({ ...h, callout: false })) } : emphasis
-    return legendRows(doc.structure, doc.info, appearance, e)
-  }, [doc, appearance, emphasis, sheet.layout])
+    return legendRows(doc.structure, doc.info, appearance, e, recipe.fill)
+  }, [doc, appearance, emphasis, sheet.layout, recipe.fill])
   /** The callouts for a view turned by `rotation`: where each points, and how they are drawn. */
   const calloutsFor = useCallback(
-    (rotation: readonly [number, number, number, number]) => (structure && list ? { anchors: calloutAnchors(structure, list, rotation, emphasis.highlights), style: emphasis.style } : undefined),
-    [structure, list, emphasis],
+    (rotation: readonly [number, number, number, number]) => (structure && viewList ? { anchors: calloutAnchors(structure, viewList, rotation, emphasis.highlights), style: emphasis.style } : undefined),
+    [structure, viewList, emphasis],
   )
   const size3 = useMemo(() => (list && axes ? extents(list, axes) : null), [list, axes])
   const copies = useMemo(() => {
@@ -279,6 +336,11 @@ export default function App() {
           showIons: !s.solventIons,
         },
       )
+      // A project's way of drawing comes with it: its build doesn't report over "Opened the project".
+      if (keep?.appearance) {
+        repKindBuilt.current = keep.appearance.representation
+        repAsked.current = false
+      }
       if (keep?.recipe) {
         setRecipe(keep.recipe)
         setPreset(keep.preset ?? 'custom')
@@ -466,16 +528,16 @@ export default function App() {
 
   /** The export as the stage frames it: its size, crop and marks. */
   const plan = useMemo(
-    () => (list ? planExport({ list, recipe, view, stage: frame, sheet, options: exportOptions, legend, callouts: calloutsFor(view.rotation) }) : null),
-    [list, recipe, view, frame, sheet, exportOptions, legend, calloutsFor],
+    () => (viewList ? planExport({ list: viewList, recipe, view, stage: frame, sheet, options: exportOptions, legend, callouts: calloutsFor(view.rotation) }) : null),
+    [viewList, recipe, view, frame, sheet, exportOptions, legend, calloutsFor],
   )
-  const exportPxPerA = plan && list && axes ? exportScale(plan, view, sheet, list, axes, legend) : 0
+  const exportPxPerA = plan && viewList && axes ? exportScale(plan, view, sheet, viewList, axes, legend) : 0
   const scaleText = scaleLabel(exportPxPerA, exportOptions)
   const title = info?.title ?? 'No molecule open'
   const facedLabel = structure && emphasis.highlights[faced] ? highlightLabel(structure, emphasis.highlights[faced]) : ''
   const viewTitle = sheet.layout === 'set' ? 'Drawing set' : viewName === 'residue' && facedLabel ? `Facing ${facedLabel}` : VIEW_NAME[viewName]
   const titleInfo = useMemo<TitleInfo>(() => ({ molecule: info?.title ?? '', id: structure?.id ?? '', view: viewTitle }), [info, structure, viewTitle])
-  const problem = plan?.problem ?? null
+  const problem = plan?.problem ?? (repBuilding ? `Wait a moment: the ${REP_NAMES[repKind].toLowerCase()} is still being built.` : null)
 
   /** Asks where to save first (while the click still counts as the user's), then makes the file. */
   const save = useCallback(async (make: () => Promise<{ blob: Blob; filename: string }>, suggested: string, mime: string, ext: string) => {
@@ -510,7 +572,7 @@ export default function App() {
 
   const doExport = useCallback(async () => {
     const r = viewport.current?.renderer()
-    if (!r || !list || !axes || !doc || problem || exporting !== null) return
+    if (!r || !viewList || !axes || !doc || problem || exporting !== null) return
     setStatus(null)
     const o = exportOptions
     const { mime, ext } = fileType(o)
@@ -523,7 +585,7 @@ export default function App() {
           const live = viewport.current!.getView()
           const out = await exportSheet({
             renderer: r,
-            list,
+            list: viewList,
             axes,
             recipe,
             view: live,
@@ -551,7 +613,7 @@ export default function App() {
       setExporting(null)
       viewport.current?.redraw()
     }
-  }, [list, axes, doc, problem, exporting, exportOptions, save, recipe, sheet, legend, titleInfo, baseName, calloutsFor])
+  }, [viewList, axes, doc, problem, exporting, exportOptions, save, recipe, sheet, legend, titleInfo, baseName, calloutsFor])
 
   const saveProject = useCallback(async () => {
     if (!doc || !viewport.current) return
@@ -764,8 +826,8 @@ export default function App() {
             </span>
           </div>
           <div className="actions">
-            <span className={`status${status?.tone === 'warn' ? ' warn' : ''}`} role="status" aria-live="polite">
-              {status?.text}
+            <span className={`status${shownStatus?.tone === 'warn' ? ' warn' : ''}`} role="status" aria-live="polite">
+              {shownStatus?.text}
             </span>
             <Button tip="Open a PDB or mmCIF file, or a saved project." keyHint="⌘O" onClick={() => fileInput.current?.click()}>
               Open…
@@ -792,8 +854,8 @@ export default function App() {
           <section className="drawing" aria-label="Drawing">
             <Viewport
               ref={viewport}
-              list={list}
-              geometryKey={geometryKey}
+              list={viewList}
+              geometryKey={viewKey}
               recipe={recipe}
               axes={axes}
               sheet={sheet}
@@ -886,6 +948,7 @@ export default function App() {
                   onSample={openSample}
                   onFetch={fetchId}
                   onOpenFile={() => fileInput.current?.click()}
+                  building={repBuilding}
                 />
               )}
               {tab === 'molecule' && structure && info && (

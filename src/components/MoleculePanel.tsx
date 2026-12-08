@@ -6,7 +6,8 @@ import { DEFAULT_HUES } from '../molecule/appearance'
 import { DETERGENTS, type Structure } from '../molecule/structure'
 import { assemblyCopies, hueColor, partColor, type MoleculeInfo } from '../app/model'
 import { cleanPdbId, SAMPLES } from '../app/samples'
-import { Button, Check, Section, Seg } from './controls'
+import { Button, Check, Section, Seg, type SegOption } from './controls'
+import { REP_NAMES, type RepKind } from '../molecule/representation'
 
 interface Props {
   structure: Structure | null
@@ -17,6 +18,8 @@ interface Props {
   onSample: (id: string) => void
   onFetch: (id: string) => void
   onOpenFile: () => void
+  /** A cartoon, tube, bonds or surface is being built. */
+  building: boolean
 }
 
 const COLOR_BY: { value: ColorBy; label: string; tip: string }[] = [
@@ -26,7 +29,34 @@ const COLOR_BY: { value: ColorBy; label: string; tip: string }[] = [
   { value: 'element', label: 'Element', tip: 'Carbon, nitrogen, oxygen, sulfur and phosphorus in pale colours of their own.' },
 ]
 
-export function MoleculePanel({ structure, info, appearance: a, update, sourceId, onSample, onFetch, onOpenFile }: Props) {
+/** The representations, in three rows by what they draw. Tips say what each shows and when it suits. */
+const DRAW_AS: { label: string; options: SegOption<RepKind>[] }[] = [
+  {
+    label: 'Atoms',
+    options: [
+      { value: 'spacefill', label: 'Spacefill', tip: 'Every atom as a sphere of its van der Waals radius, as in Goodsell’s pictures: the space the molecule fills.' },
+      { value: 'ballstick', label: 'Ball and stick', tip: 'Small balls for the atoms and sticks for the bonds, for a ligand, an active site or a small molecule.' },
+      { value: 'sticks', label: 'Sticks', tip: 'Bonds only, as even sticks: the chemistry of a close-up, without the atoms’ bulk.' },
+    ],
+  },
+  {
+    label: 'Backbone',
+    options: [
+      { value: 'cartoon', label: 'Cartoon', tip: 'Helices as coiled ribbons, strands as arrows and loops as thin tubes; DNA and RNA as a backbone with their bases as slabs. Shows the fold.' },
+      { value: 'tube', label: 'Tube', tip: 'One thick, even tube along the backbone, through each amino acid’s alpha carbon (a ribbon in Molecular Nodes). Shows the chain’s path.' },
+      { value: 'pipes', label: 'Pipes', tip: 'Pipes and planks: each helix as a straight cylinder, strands as arrows. Shows how the helices pack, as in the helix bundles of membrane proteins.' },
+    ],
+  },
+  {
+    label: 'Surface',
+    options: [
+      { value: 'molecular', label: 'Molecular', tip: 'The molecular surface: where a probe the size of a water molecule (1.4 Å in radius) can’t reach. Pockets and grooves stay crisp; one surface per chain.' },
+      { value: 'gaussian', label: 'Smooth', tip: 'A soft surface that keeps only the overall shape, for large assemblies drawn small.' },
+    ],
+  },
+]
+
+export function MoleculePanel({ structure, info, appearance: a, update, sourceId, onSample, onFetch, onOpenFile, building }: Props) {
   const [id, setId] = useState('')
   const [picking, setPicking] = useState<string | null>(null)
   const clean = cleanPdbId(id)
@@ -106,6 +136,22 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
 
       {info && structure && (
         <>
+          <Section title="Draw as">
+            {DRAW_AS.map((row) => (
+              <div key={row.label}>
+                <div className="label-row">{row.label}</div>
+                <Seg label={row.label} full options={row.options} value={row.options.some((o) => o.value === a.representation) ? a.representation : null} onChange={(v) => update((x) => ({ ...x, representation: v }))} />
+              </div>
+            ))}
+            <p className="panel-hint" style={{ marginTop: 6 }} aria-live="polite">
+              {building
+                ? `Building the ${REP_NAMES[a.representation].toLowerCase()}…`
+                : a.representation === 'spacefill' || a.representation === 'ballstick' || a.representation === 'sticks'
+                  ? 'Ligands, ions and lipids are drawn the same way.'
+                  : 'Ligands, ions and lipids stay as spheres beside it.'}
+            </p>
+          </Section>
+
           <Section title="Parts">
             <table className="parts">
               <tbody>

@@ -2,7 +2,7 @@
 // Uses _atom_site for atoms, _entity and _struct_asym for molecule names, and _pdbx_struct_assembly_gen with
 // _pdbx_struct_oper_list for biological assemblies. Chains are named by their author ids, as in PDB files.
 import { ParseError, parsePdb, tidyName } from './pdb'
-import { AltFilter, StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
+import { AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
 
 type Loop = { fields: string[]; rows: string[][] }
 
@@ -227,7 +227,45 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     warnings,
     notes,
     hetNames: readHetNames(loops),
+    secondary: readSecondary(loops, labelToAuth),
   })
+}
+
+/**
+ * Helices (struct_conf rows whose type starts HELX) and strands (struct_sheet_range, or STRN rows), by the author chain and
+ * residue numbers the atoms use, else by the label ones.
+ */
+function readSecondary(loops: Map<string, Loop>, labelToAuth: Map<string, string>): SecondaryRange[] {
+  const out: SecondaryRange[] = []
+  const read = (loop: Loop | undefined, kind: 1 | 2, keep: (row: string[]) => boolean) => {
+    if (!loop) return
+    const at = (auth: string, label: string) => (column(loop, auth) >= 0 ? { c: column(loop, auth), label: false } : { c: column(loop, label), label: true })
+    const chain0 = at('beg_auth_asym_id', 'beg_label_asym_id')
+    const chain1 = at('end_auth_asym_id', 'end_label_asym_id')
+    const seq0 = at('beg_auth_seq_id', 'beg_label_seq_id')
+    const seq1 = at('end_auth_seq_id', 'end_label_seq_id')
+    const ins0 = column(loop, 'pdbx_beg_PDB_ins_code')
+    const ins1 = column(loop, 'pdbx_end_PDB_ins_code')
+    if (chain0.c < 0 || seq0.c < 0 || seq1.c < 0) return
+    for (const r of loop.rows) {
+      if (!keep(r)) continue
+      const chainOf = (c: { c: number; label: boolean }) => (c.label ? (labelToAuth.get(r[c.c]) ?? r[c.c]) : r[c.c])
+      const chain = chainOf(chain0)
+      if (chain1.c >= 0 && chainOf(chain1) !== chain) continue
+      const start = parseInt(r[seq0.c], 10)
+      const end = parseInt(r[seq1.c], 10)
+      if (!Number.isFinite(start) || !Number.isFinite(end)) continue
+      const ins = (c: number) => (c >= 0 && !blank(r[c]) ? r[c] : '')
+      out.push({ kind, chain, start, startIns: ins(ins0), end, endIns: ins(ins1) })
+    }
+  }
+  const conf = loops.get('_struct_conf')
+  const cType = column(conf, 'conf_type_id')
+  read(conf, 1, (r) => cType >= 0 && r[cType].startsWith('HELX'))
+  // A few programs write strands into struct_conf too.
+  read(conf, 2, (r) => cType >= 0 && r[cType].startsWith('STRN'))
+  read(loops.get('_struct_sheet_range'), 2, () => true)
+  return out
 }
 
 /** Ligand and ion names by residue code: the entity list's names, else the component list's. */

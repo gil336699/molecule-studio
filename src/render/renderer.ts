@@ -3,7 +3,8 @@
 import * as THREE from 'three'
 import type { DrawList } from '../molecule/appearance'
 import { hexToRgb, type Recipe } from '../illustrate/recipe'
-import { ATOM_FRAGMENT, ATOM_VERTEX, atomVertex, COMPOSE_FRAGMENT, DOWNSAMPLE_FRAGMENT, FULLSCREEN_VERTEX, JUMP_FRAGMENT, SEED_FRAGMENT, SHADOW_FRAGMENT } from './shaders'
+import { featureOf, LINE_FIT, lineWeights, type LineFit } from './lineWeights'
+import { ATOM_FRAGMENT, ATOM_VERTEX, atomVertex, COMPOSE_FRAGMENT, DOWNSAMPLE_FRAGMENT, FULLSCREEN_VERTEX, JUMP_FRAGMENT, MESH_FRAGMENT, MESH_VERTEX, SEED_FRAGMENT, SHADOW_FRAGMENT } from './shaders'
 
 export interface ViewState {
   /** Rotation of the molecule as a quaternion x, y, z, w. */
@@ -48,6 +49,9 @@ export class MoleculeRenderer {
   private group = new THREE.Group()
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100)
   private mesh: THREE.Mesh | null = null
+  /** The representation's mesh (cartoon, surface, bonds), drawn into the same data as the atoms. */
+  private repMesh: THREE.Mesh | null = null
+  private meshMaterial = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: MESH_VERTEX, fragmentShader: MESH_FRAGMENT, side: THREE.DoubleSide })
   private atomMaterial: THREE.RawShaderMaterial
   /** The same, with the cutaway (see atomVertex). */
   private cutMaterial: THREE.RawShaderMaterial
@@ -71,6 +75,10 @@ export class MoleculeRenderer {
   private css = { width: 1, height: 1, dpr: 1 }
   private zRange: [number, number] = [0, 1]
   private zRangeKey = ''
+  /** Width of the thinnest part the draw list shows, Å (see featureOf). */
+  private feature = 3
+  /** How line weights follow the drawing's scale (see lineWeights); settable for wedges. */
+  lineFit: LineFit = LINE_FIT
 
   constructor(canvas: HTMLCanvasElement | OffscreenCanvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true })
@@ -117,6 +125,7 @@ export class MoleculeRenderer {
       uLineModel: { value: 1 },
       uStep: { value: 1 },
       uInk: { value: new THREE.Vector3(0, 0, 0) },
+      uWhite: { value: false },
       uContourOn: { value: true },
       uContour: { value: new THREE.Vector4(3, 10, 0, 5) },
       uSubunitOn: { value: true },
@@ -127,6 +136,7 @@ export class MoleculeRenderer {
       tNearest: { value: null },
       uOutline: { value: 0 },
       uChain: { value: 0 },
+      uInside: { value: 1 },
       uDetail: { value: 0 },
       uDeep: { value: 2.5 },
       uFogColor: { value: new THREE.Vector3(1, 1, 1) },
@@ -157,7 +167,7 @@ export class MoleculeRenderer {
    * so every tile shows the same molecule, look and view. Pictures are made one at a time, in turn.
    */
   private busy = false
-  private waiting: { list?: DrawList; colors?: Uint8Array; recipe?: Recipe; view?: ViewState; size?: [number, number, number]; draw?: boolean } = {}
+  private waiting: { list?: DrawList; colors?: Uint8Array; spot?: Uint8Array; recipe?: Recipe; view?: ViewState; size?: [number, number, number]; draw?: boolean } = {}
   private queue: Promise<unknown> = Promise.resolve()
   /** Called after a picture is done if the screen asked for a drawing meanwhile. */
   onIdle: (() => void) | null = null
@@ -175,23 +185,52 @@ export class MoleculeRenderer {
     }
     this.colorTex?.dispose()
     this.infoTex?.dispose()
+    if (this.repMesh) {
+      this.group.remove(this.repMesh)
+      this.repMesh.geometry.dispose()
+      this.repMesh = null
+    }
     const n = list.count
     const g = new THREE.InstancedBufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3))
     g.setIndex([0, 1, 2, 0, 2, 3])
-    g.setAttribute('aCenter', new THREE.InstancedBufferAttribute(list.position, 3))
-    g.setAttribute('aRadius', new THREE.InstancedBufferAttribute(list.radius, 1))
-    const index = new Float32Array(n)
-    for (let i = 0; i < n; i++) index[i] = i + 1
+    // A representation may draw only some spheres, at its own sizes; each keeps its draw-list number.
+    const only = list.rep?.spheres
+    const m = only ? only.index.length : n
+    const center = only ? new Float32Array(m * 3) : list.position
+    const index = new Float32Array(m)
+    for (let i = 0; i < m; i++) {
+      const j = only ? only.index[i] : i
+      index[i] = j + 1
+      if (only) center.set(list.position.subarray(j * 3, j * 3 + 3), i * 3)
+    }
+    g.setAttribute('aCenter', new THREE.InstancedBufferAttribute(center, 3))
+    g.setAttribute('aRadius', new THREE.InstancedBufferAttribute(only ? only.radius : list.radius, 1))
     g.setAttribute('aIndex', new THREE.InstancedBufferAttribute(index, 1))
-    g.instanceCount = n
+    g.instanceCount = m
     if (list.cut && list.cutCenter) {
-      g.setAttribute('aCut', new THREE.InstancedBufferAttribute(list.cut, 4))
+      let cut = list.cut
+      if (only) {
+        cut = new Float32Array(m * 4)
+        for (let i = 0; i < m; i++) cut.set(list.cut.subarray(only.index[i] * 4, only.index[i] * 4 + 4), i * 4)
+      }
+      g.setAttribute('aCut', new THREE.InstancedBufferAttribute(cut, 4))
       ;(this.cutMaterial.uniforms.uCutCenter.value as THREE.Vector3).set(...list.cutCenter)
     }
     this.mesh = new THREE.Mesh(g, list.cut && list.cutCenter ? this.cutMaterial : this.atomMaterial)
     this.mesh.frustumCulled = false
     this.group.add(this.mesh)
+    const rm = list.rep?.mesh
+    if (rm && rm.index.length) {
+      const mg = new THREE.BufferGeometry()
+      mg.setAttribute('position', new THREE.BufferAttribute(rm.position, 3))
+      mg.setAttribute('normal', new THREE.BufferAttribute(rm.normal, 3))
+      mg.setAttribute('aGroup', new THREE.BufferAttribute(rm.group, 1))
+      mg.setIndex(new THREE.BufferAttribute(rm.index, 1))
+      this.repMesh = new THREE.Mesh(mg, this.meshMaterial)
+      this.repMesh.frustumCulled = false
+      this.group.add(this.repMesh)
+    }
 
     const rows = Math.max(1, Math.ceil(n / INFO_WIDTH))
     const colors = new Uint8Array(INFO_WIDTH * rows * 4)
@@ -202,21 +241,27 @@ export class MoleculeRenderer {
     for (let i = 0; i < n; i++) {
       info[i * 4] = list.subunit[i]
       info[i * 4 + 1] = list.residue[i]
+      info[i * 4 + 2] = list.spot?.[i] ?? 0
     }
     this.infoTex = new THREE.DataTexture(info, INFO_WIDTH, rows, THREE.RGBAFormat, THREE.FloatType)
     this.infoTex.needsUpdate = true
     this.zRangeKey = ''
+    this.feature = featureOf(list)
   }
 
-  /** Recolours without rebuilding the spheres (same atoms, same order). */
-  setColors(color: Uint8Array) {
+  /** Recolours without rebuilding the spheres (same atoms, same order); `spot` marks the highlighted ones. */
+  setColors(color: Uint8Array, spot?: Uint8Array) {
     if (this.busy) {
       this.waiting.colors = color
+      this.waiting.spot = spot
       return
     }
-    if (!this.colorTex || !this.list) return
+    if (!this.colorTex || !this.infoTex || !this.list) return
     ;(this.colorTex.image.data as Uint8Array).set(color)
     this.colorTex.needsUpdate = true
+    const info = this.infoTex.image.data as Float32Array
+    for (let i = 0; i < this.list.count; i++) info[i * 4 + 2] = spot?.[i] ?? 0
+    this.infoTex.needsUpdate = true
   }
 
   setRecipe(r: Recipe) {
@@ -327,7 +372,7 @@ export class MoleculeRenderer {
       const w = this.waiting
       this.waiting = {}
       if (w.list) this.setDrawList(w.list)
-      if (w.colors) this.setColors(w.colors)
+      if (w.colors) this.setColors(w.colors, w.spot)
       if (w.recipe) this.setRecipe(w.recipe)
       if (w.view) this.setView(w.view)
       if (w.size) this.resize(...w.size)
@@ -500,10 +545,8 @@ export class MoleculeRenderer {
     }
 
     // Line weights, in pixels of this image. The inside lines straddle each edge, half on each side.
-    const step = Math.max(0.5, r.lineWeight * lineStep)
-    const outlineRatio = r.drawing.outline > 1 ? r.drawing.outline : 0
-    const outline = outlineRatio ? (2 * outlineRatio - 1) * step : 0
-    const chain = r.drawing.chains > 0 ? Math.min(3.5, r.drawing.chains * step) : 0
+    const w = lineWeights(r, lineStep, this.feature * pxPerA, r.lineFit === false ? { ...this.lineFit, mode: 'fixed' } : this.lineFit)
+    const { step, outline, chain } = w
 
     // The outside outline needs each background pixel's distance to the molecule: a jump flood.
     let nearest = this.jfa[0]
@@ -541,6 +584,7 @@ export class MoleculeRenderer {
     u.uLineModel.value = r.lines === 'illustrate' ? 0 : 1
     u.uStep.value = step
     ;(u.uInk.value as THREE.Vector3).set(...hexToRgb(r.ink))
+    u.uWhite.value = r.fill === 'white'
     u.uContourOn.value = r.contour.on
     ;(u.uContour.value as THREE.Vector4).set(r.contour.low, r.contour.high, r.contour.depthMin, Math.max(r.contour.depthMax, r.contour.depthMin + 1e-3))
     u.uSubunitOn.value = r.subunit.on
@@ -551,6 +595,7 @@ export class MoleculeRenderer {
     u.tNearest.value = nearest.texture
     u.uOutline.value = outline
     u.uChain.value = chain
+    u.uInside.value = w.inside
     u.uDetail.value = detailLevel(r.drawing.detail)
     u.uDeep.value = r.drawing.deep
     ;(u.uFogColor.value as THREE.Vector3).set(...hexToRgb(r.fog.color))
@@ -571,6 +616,8 @@ export class MoleculeRenderer {
     this.colorTex?.dispose()
     this.infoTex?.dispose()
     this.mesh?.geometry.dispose()
+    this.repMesh?.geometry.dispose()
+    this.meshMaterial.dispose()
     this.renderer.dispose()
   }
 }

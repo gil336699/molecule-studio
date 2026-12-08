@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0 2026-12-08
+
+- **Eight ways to draw a molecule** (Molecule › Draw as), each in the same flat colours, cone shadows and technical-drawing lines. Before, every atom was a sphere.
+  - **Atoms:** Spacefill (as before), Ball and stick, and Sticks.
+  - **Backbone:** Cartoon (helices as ribbons, strands as arrows, loops as thin tubes; DNA and RNA as a backbone with their bases as slabs), Tube (one even tube through the alpha carbons), and Pipes and planks (each helix a straight cylinder).
+  - **Surface:** Molecular (where a 1.4 Å water probe can't reach, one surface per chain) and Smooth (a soft surface that keeps the overall shape, for big assemblies drawn small).
+  - Ligands, ions and lipids stay as spheres beside a cartoon or surface, so a drug still shows in its pocket.
+  - Colours, highlights, Mute the rest, picking, callouts, the legend, every export and the drawing set work with all of them. Hovering over a ribbon names its residue. A surface is coloured residue by residue, or atom by atom when coloured by element.
+  - They are built off the page in a worker, so the page keeps working: HDAC8's cartoon takes 55 ms and its molecular surface 0.8 s, GroEL–GroES's molecular surface 5.4 s, and the mitochondrial ribosome's cartoon 0.6 s. Choosing another while one is building starts the new one.
+- **Helices and strands as the file records them** (HELIX and SHEET, or mmCIF struct_conf and struct_sheet_range). A file without them, such as a model or a simulation, gets them worked out from its hydrogen bonds as DSSP does, π and 3₁₀ helices drawn as helices. The status line says which.
+- **Lines fit the size** (Look › Lines › Fit lines to the size, on by default). Before, the lines kept their width however small the parts were drawn, so a big assembly in a figure, or in sticks, went nearly black: GroEL in sticks was 90 % ink, and in Black and white 58 %. Now lines thin where the parts are too small to hold them, and fade below half a pixel, while the outline round the whole keeps at least a pixel: Black and white GroEL is 37 % ink. Close-ups are drawn as before. Old projects open with it on.
+- **Black and white is black and white** (Look › Colour › Fill: Colour or White). The style now draws black ink alone on white, as its name says; before, it kept the molecule's colours under its ink. Highlighted residues keep their colours, so a site stands out as a spot colour, and the legend keys only them. Parts too thin to outline, such as sticks or a cartoon drawn small, turn to ink as a pen would draw them. Any style can have a white fill, and old Black and white projects open on white.
+- **Dimensions, the crop and callouts follow what is drawn**: a cartoon is measured by its ribbon (HDAC8's front view: 104.3 Å across, against 112.3 Å for its atoms), and a callout to a residue under a cartoon ends on its ribbon, not on a side chain that isn't drawn.
+
 ## 0.3.0 2026-12-08
 
 - **Membrane proteins, drawn in their membrane.**

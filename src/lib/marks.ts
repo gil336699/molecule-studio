@@ -45,6 +45,8 @@ export interface Spheres {
   cut?: Float32Array
   /** The point the cutaway's plane passes through, facing the viewer: the protein's middle. */
   cutCenter?: [number, number, number]
+  /** What a representation draws in place of every sphere at its radius (RepGeometry). */
+  rep?: { spheres: { index: Uint32Array; radius: Float32Array } | null; mesh: { position: Float32Array } | null }
 }
 
 /**
@@ -63,9 +65,45 @@ export function cutAway(l: Spheres, rotation: readonly [number, number, number, 
   return out
 }
 
-/** The box of what a view draws: the spheres its cutaway takes away left out. */
+/**
+ * The box of what a view draws: the spheres its cutaway takes away left out. With a representation, its own spheres
+ * at the sizes it draws them, and every point of its ribbons or surface, so dimensions measure what is drawn.
+ */
 export function drawnBox(l: Spheres, rotation: readonly [number, number, number, number]): Box {
-  return viewBox(l.position, l.radius, l.count, rotation, cutAway(l, rotation))
+  const skip = cutAway(l, rotation)
+  const only = l.rep?.spheres
+  if (!only) return viewBox(l.position, l.radius, l.count, rotation, skip)
+  const [r0, r1] = rotationRows(rotation)
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (let n = 0; n < only.index.length; n++) {
+    const j = only.index[n]
+    if (skip && skip[j]) continue
+    const px = l.position[j * 3]
+    const py = l.position[j * 3 + 1]
+    const pz = l.position[j * 3 + 2]
+    const x = r0[0] * px + r0[1] * py + r0[2] * pz
+    const y = r1[0] * px + r1[1] * py + r1[2] * pz
+    const r = only.radius[n]
+    if (x - r < minX) minX = x - r
+    if (x + r > maxX) maxX = x + r
+    if (y - r < minY) minY = y - r
+    if (y + r > maxY) maxY = y + r
+  }
+  const m = l.rep?.mesh?.position
+  if (m)
+    for (let v = 0; v < m.length; v += 3) {
+      const x = r0[0] * m[v] + r0[1] * m[v + 1] + r0[2] * m[v + 2]
+      const y = r1[0] * m[v] + r1[1] * m[v + 1] + r1[2] * m[v + 2]
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
+  if (!Number.isFinite(minX)) return { minX: -1, maxX: 1, minY: -1, maxY: 1 }
+  return { minX, maxX, minY, maxY }
 }
 
 /** The molecule's outline box in the view, in Å from its centre, spheres included; `skip` marks spheres left out. */

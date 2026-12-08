@@ -237,7 +237,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     listRef.current = list
     const r = engine.current
     if (!r || !list) return
-    if (geometryKey === lastKey.current) r.setColors(list.color)
+    if (geometryKey === lastKey.current) r.setColors(list.color, list.spot)
     else r.setDrawList(list)
     lastKey.current = geometryKey
     request('final')

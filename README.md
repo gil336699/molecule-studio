@@ -1,6 +1,6 @@
 # Molecule Studio
 
-Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Proteins, DNA, RNA, lipids and detergents each get their own colours, and a membrane protein is drawn level in its membrane, with the membrane's faces as phantom lines and the lipids in front cut away. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
+Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights, whether the molecule is drawn as atoms, sticks, a cartoon or a surface. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Proteins, DNA, RNA, lipids and detergents each get their own colours, and a membrane protein is drawn level in its membrane, with the membrane's faces as phantom lines and the lipids in front cut away. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
 
 **Live: https://gil336699.github.io/molecule-studio/**
 
@@ -43,7 +43,7 @@ The page is a drawing sheet in the style of gil336699.github.io:
 - **The drawing**: the molecule in the drawing space. When the export isn't the whole stage, its frame is shown with crop marks and its size, and what lies outside is veiled. The marks inside it are drawn at their real size against the molecule.
 - **View strip** under the drawing: the view's number and name, the molecule's size along its own axes, the views (Front, Side, Top, Axo, Ligand), the drawing set, and Fit.
 - **Panel** to the right, in three tabs:
-  - **Molecule**: open a sample, fetch an entry by PDB ID or open a file; show or hide parts; colour; biological assembly; highlighted residues and their callouts.
+  - **Molecule**: open a sample, fetch an entry by PDB ID or open a file; how to draw it (atoms, backbone or surface); show or hide parts; colour; biological assembly; highlighted residues and their callouts.
   - **Look**: style presets, lines, shadows and colour.
   - **Sheet**: what the export is for, its size, the layout, the marks on the drawing, and the file.
 
@@ -64,14 +64,15 @@ The panel ends in a title block with the PDB ID (linked to RCSB), the atom count
    - Pick a sample.
    - Type a PDB ID (such as 4HHB) and press Fetch: it downloads the entry's mmCIF from RCSB.
    - Or open, or drop, a `.pdb`, `.ent`, `.cif` or `.mmcif` file, gzipped or not.
-2. **Turn it to the view you want.** Drag to turn it, press 1 to 4 for the principal views, or 5 to face the ligand.
-3. **Point out residues** (Molecule › Highlights), if the figure is about some of them.
+2. **Choose how to draw it** (Molecule › Draw as): every atom as a sphere, ball and stick, sticks, a cartoon, a tube, pipes, or a surface.
+3. **Turn it to the view you want.** Drag to turn it, press 1 to 4 for the principal views, or 5 to face the ligand.
+4. **Point out residues** (Molecule › Highlights), if the figure is about some of them.
    - Press **Pick on the drawing** and click residues (click one again to drop it; Esc stops), or choose a chain, type a residue number and press Add.
    - Give a callout its own text (such as "catalytic Tyr306"), and press **Face** to turn the residue toward you.
    - Choose Note, Balloon or Label, and tick **Mute the rest** to pale everything else.
-4. **Choose what the lines emphasise** (Look): every atom, each residue, or each chain. The outline stays heaviest, as in a technical drawing.
-5. **Choose what the export is for** (Sheet). Each use sets the size, the file and the marks; you can change any of them after.
-6. **Export** (⌘E). Save the project (⌘S) to open the same drawing again later. The project keeps the molecule file inside it when it came from your computer.
+5. **Choose what the lines emphasise** (Look): every atom, each residue, or each chain. The outline stays heaviest, as in a technical drawing.
+6. **Choose what the export is for** (Sheet). Each use sets the size, the file and the marks; you can change any of them after.
+7. **Export** (⌘E). Save the project (⌘S) to open the same drawing again later. The project keeps the molecule file inside it when it came from your computer.
 
 ## Feature reference
 
@@ -91,6 +92,35 @@ The sources for these specs, checked on 2026-12-07:
 - [Elsevier artwork types](https://www.elsevier.com/about/policies-and-standards/author/artwork-and-media-instructions/artwork-types): 300 dpi for halftones, 500 dpi for combination art (pictures with lines and lettering), 1000 dpi for line art.
 
 Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lettering (6 pt at least), and Science 57, 121 and 184 mm. The presets suit most journals, but check yours.
+
+### Ways of drawing
+
+![HDAC8 (1T64) drawn eight ways in the same style: spacefill, ball and stick, sticks, cartoon, tube, pipes and planks, molecular surface and smooth surface](docs/representations.png)
+
+*HDAC8 (1T64) in Molecule › Draw as, front view, Technical drawing style. Trichostatin A (green) and the ions stay as spheres beside the backbones and surfaces.*
+
+| Draw as | Shows | HDAC8 (1T64, 5,706 atoms) | GroEL–GroES (1AON, 58,870 atoms) | Mitochondrial ribosome (3J9M, 158,384 atoms) |
+| --- | --- | --- | --- | --- |
+| Spacefill | Every atom at its van der Waals radius: the space the molecule fills | – | – | – |
+| Ball and stick | Atoms at 0.27 of their radius, bonds 0.32 Å across | 50 ms | – | – |
+| Sticks | Bonds only, 0.54 Å across | 46 ms | 0.40 s | – |
+| Cartoon | Helices as ribbons, strands as arrows, loops as thin tubes; DNA and RNA as a backbone with their bases as slabs | 55 ms | – | 0.62 s |
+| Tube | One even tube, 2.6 Å across, through the alpha carbons | 28 ms | – | 0.50 s |
+| Pipes and planks | Helices as straight cylinders 4.6 Å across, strands as arrows | 40 ms | – | – |
+| Molecular surface | Where a probe of a water molecule's radius, 1.4 Å, can't reach; one surface per chain | 0.79 s | 5.4 s | – |
+| Smooth surface | A Gaussian surface that keeps the overall shape | 1.0 s | – | 13.6 s |
+
+Times are the worker's, in headless Chrome 158 (ANGLE on Metal) on an M1 Max; the page keeps working while it builds (its timers ran at most 7 ms late while GroEL's surface was built).
+
+- **What stays as spheres.** Under a cartoon, tube, pipes or surface, ligands, ions, water and lipids are drawn as spheres at their own size, so a drug still shows in its pocket.
+- **Helices and strands** are the file's own (its HELIX and SHEET records). A file without them, such as a model or a simulation, gets them from its backbone's hydrogen bonds, and the status line says which.
+- **Colours.** A cartoon takes its residues' colours. A surface takes the colour of the residue under each patch, or of the atom under it when coloured by element. Highlights, Mute the rest, the legend and picking work on all of them: hovering over a ribbon names its residue's alpha carbon.
+- **Measured as drawn.** Dimensions, the crop and the drawing set measure what is drawn: HDAC8's cartoon is 104.3 Å across in the front view, against 112.3 Å for its atoms. A callout to a residue under a cartoon ends on its ribbon. The size in the view strip stays the atoms'.
+- **Lines fit the size.** Look › Fit lines to the size (on by default) thins the lines where the parts are drawn too small to hold them, so a big assembly or a far zoom never fills in. Close-ups are drawn as before.
+
+![GroEL–GroES (1AON) in sticks, with the lines fitted to the size and without](docs/line-fit.png)
+
+*GroEL–GroES (1AON) in sticks, whole on the screen. With the lines fitted (left) the sticks keep their colour; with the line weight fixed (right) their outlines run together. Near-black pixels are 53 % of the drawing against 64 % in this picture (made at twice the screen's resolution), and 32 % against 69 % on a plain screen, where each stick is half as many pixels wide.*
 
 ### Highlights and callouts
 
@@ -138,7 +168,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | --- | --- | --- |
 | Technical drawing | Technical-drawing lines: outline heaviest, then the lines between chains, then folds and steps in depth inside | Goodsell's cone shadows |
 | Molecule of the Month | Illustrate's contour, subunit and residue outlines, as on PDB-101 | Cone shadows |
-| Black and white | Ink outlines round every atom on white, after Goodsell and Olson 1992 | None |
+| Black and white | Black ink alone on white: outlines round every atom and no colour, after Goodsell and Olson 1992 (without their hatched shading). Highlighted residues keep their colours, and parts too thin to outline (sticks drawn small) turn to ink | None |
 | Flat silhouette | Colour and one outline round the molecule, for icons and small sizes | None |
 | Deep shadows and fog | Technical-drawing lines | Darker, longer shadows, and atoms that fade toward the back, for big complexes |
 
@@ -147,14 +177,15 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | Tab | Section | Controls |
 | --- | --- | --- |
 | Molecule | Molecule | Samples, PDB ID and Fetch, Open a file |
+| | Draw as | Atoms: Spacefill, Ball and stick, Sticks. Backbone: Cartoon, Tube, Pipes. Surface: Molecular, Smooth |
 | | Parts | A row per molecule (or per chain): show, colour, name. Ligands, lipids or detergents, ions, water and hydrogens; Bilayer cutaway, for a protein in a simulated bilayer |
 | | Colours | By molecule, chain, one colour or element; single hue; reset colours |
 | | Biological assembly | The atoms as written, or an assembly the file defines, such as a 60-copy virus shell |
 | | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
 | Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed) |
-| | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline |
+| | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, fit lines to the size, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline, fit lines to the size |
 | | Shadows | On or off, darkest, reach |
-| | Colour | Strength, carbon, fade toward the back, ink colour, background colour |
+| | Colour | Fill (colour, or white for ink alone), strength, carbon, fade toward the back, ink colour, background colour |
 | Sheet | Export for | Paper figure, abstract or slide, design asset, drawing sheet; size; Export; Save project |
 | | Layout | One view or the drawing set (top, front, right side and axonometric in third-angle projection, at one scale) |
 | | On the drawing | Dimensions, membrane planes, scale bar, legend, title block; lengths in Å or nm |
@@ -194,6 +225,13 @@ A highlight without a callout is named in the legend. The callouts follow techni
     - A jump-flood pass gives the round-cornered outside outline, the heaviest line, after Kulkarni's variable line weights.
     - The Illustrate model reimplements its contour, subunit and residue outlines.
   - **Compose.** Flat colour, shadow and depth fade, then ink. The result is averaged down by area.
+- **Other ways of drawing.** A second worker builds them from the atoms, and sends back triangle meshes without copying. Each vertex carries the atom it stands for, written into the same G-buffer as the spheres, so shadows, lines, colours, highlights, picking and exports treat a piece of ribbon or surface as that atom.
+  - **Bonds** are found by distance: two atoms of one copy closer than their covalent radii (Cordero et al. 2008) and 0.45 Å. Ions and water are never bonded. Each bond is two half rods, each its own atom's colour.
+  - **Secondary structure** comes from the file's HELIX and SHEET records (mmCIF `struct_conf` and `struct_sheet_range`). A file without them gets it from its backbone's hydrogen bonds, after DSSP (Kabsch and Sander 1983): α helices from two turns of i → i + 4 in a row, π helices (i → i + 5) and 3₁₀ helices (i → i + 3, where nothing else is), all drawn as helices, and strands from ladders of bridges, with a one-residue gap kept in the strand. As in DSSP, proline gives no hydrogen bond and each N–H keeps its two best. The wwPDB adds the records to every protein entry, computed with PROMOTIF or given by the authors; against the records of six entries this rule agrees on 80 to 92 % of residues (older entries carry their authors' helices).
+  - **Cartoons** run a Catmull–Rom spline through the alpha carbons (phosphates for DNA and RNA), with strands smoothed to take out their pleat. The ribbon's width follows each residue's C=O, as ribbons follow the peptide planes (Carson and Bugg 1986, after Richardson's 1981 drawings). Each residue has its own run of the ribbon, so colours change crisply between residues. Helices are 3 Å wide, strands 3.2 Å with a 5 Å arrowhead, loops a 0.9 Å tube; a nucleotide's base is a slab through its ring atoms.
+  - **Pipes** put each helix of four or more residues on a straight cylinder 4.6 Å across, along the line through the tips of its alpha carbons' bisectors (after Kahn 1989).
+  - **The molecular surface** is the solvent-excluded surface for a probe of a water molecule's radius, 1.4 Å (Richards 1977), made on a grid in EDTSurf's way (Xu and Zhang 2009): the atoms grown by the probe, then a Euclidean distance transform, here Felzenszwalb and Huttenlocher's (2012), to find where the probe's surface lies. **The smooth surface** is a Gaussian blobby surface (Blinn 1982). Both are meshed by surface nets and smoothed by Taubin's λ|μ filter, with normals from the field. Each chain (each copy, in an assembly) gets its own surface, so lines fall where chains meet, and each patch takes its residue's colour.
+- **Line weights at scale.** Lines are set in screen pixels, but a molecule can be drawn at any size. A line may be at most 0.12 of the thinnest part's width on the image (an atom, a ribbon's loop, a stick: 0.54 Å for sticks), and the outline and chain lines 0.3. Past that they thin; inside lines under half a pixel fade instead, and the outline keeps a pixel of the screen so the drawing keeps its edge. Look › Fit lines to the size turns this off. The rule was picked from two wedges of crambin, haemoglobin, the nucleosome and GroEL in every way of drawing, and keeps close-ups as they were. Illustrate's line kernel (Molecule of the Month, Black and white, Flat silhouette) looks two steps each way where the drawing's looks one, so its lines thin twice as soon: GroEL–GroES in Black and white spacefill at 1.9 px per Å is 58 % ink with the weights as set and 37 % fitted. On a white fill, parts whose inside lines fade take the ink instead, in step, so sticks drawn small are ink lines rather than white ghosts.
 - **One plan for screen and file.** One function plans the export: its frame on the stage, its pixel size, and the size of a sheet unit on screen and in the file. The overlay (dimensions, scale bar, legend, view titles, title block) is one list of items. The stage draws it as SVG; the export paints it on a canvas for PNG and TIFF, or writes it as SVG. The stage shows the export truly, lettering size included.
 - **Callouts.** For each highlighted residue the app turns its atoms into the view and takes the nearest one whose front is not under another atom's sphere at that point (checking the nearest 12). The leader's end, the residue's top for a label, and the side for its note come from there; the notes are then spaced a line apart within the molecule's height. On the 60-copy virus shell (94,620 spheres) five callouts take 6 ms.
 - **Exports.** Exports are rendered in tiles with a margin as wide as the shadows reach, supersampled 2×. While a picture is being made, the engine holds any change from the screen (a drag, a new look, a new molecule) until it is done, so every tile shows the same drawing.
@@ -235,6 +273,15 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
   - AMBER's Lipid21 writes a lipid as a head residue between two tail residues, so the cutaway takes each piece by its own middle, and a head can stay while its tails go.
   - Coarse-grained beads are all drawn at a regular Martini bead's size. Martini 3's small and tiny beads (0.41 and 0.34 nm, in rings and cholesterol) are smaller, so those parts look too big; a PDB file doesn't say which bead is which.
   - Lipid names in the legend are the file's own: MemProtMD's atomistic files cut DPPC to DPP.
+- **Ways of drawing.**
+  - Surfaces take longest: GroEL–GroES's molecular surface (1AON, 14 + 7 chains) is 2.7 million triangles built in 5.7 s, while the page keeps working. Each chain's grid is kept within a budget that shrinks as chains are added (6 million points for one chain, 1.5 million each for GroEL's 21), so a big assembly's grid is coarser and its smallest pockets softer.
+  - A surface's colours follow its triangles, so the line between two residues' colours is a little jagged close up.
+  - Surface nets join two sheets of surface that pass through one grid cell at a point, so a few edges (about 1 in 2,000 on crambin) belong to four triangles. The surface is still closed and draws the same; only a mesh exported for another program would notice, and the app exports no meshes.
+  - Sticks of a big assembly are dense even with fitted lines: they suit a site, a ligand or a small molecule better.
+  - On a white fill (Black and white), the Molecule tab's colours show only on highlighted residues, and a cartoon or sticks drawn small are a tone of ink, not white.
+  - Dimensions measure what is drawn, so a cartoon is narrower than its atoms (HDAC8's front view: 104.3 Å against 112.3 Å). The size in the view strip stays the atoms'.
+  - Worked-out secondary structure (for files without HELIX and SHEET records) is a cut-down DSSP: it keeps only one-residue gaps in strands (DSSP joins bigger bulges), so it can differ from DSSP by a residue or two at the ends of helices and strands. Coarse-grained models have no backbone hydrogen bonds to find, so a Martini model is drawn as coil unless its file records its helices.
+  - Only bonds by distance are drawn: no double bonds, and no bonds the file lists in CONECT records that are longer than covalent (to a metal, say).
 - **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop, including the dashed leaders and label halos.
 
 ## Development
@@ -248,11 +295,11 @@ npm run build      # type-check and build into dist/
 
 | Folder | Holds |
 | --- | --- |
-| `src/molecule/` | Reading PDB and mmCIF, the structure and what kind each atom is, membranes (from OPM's dummy atoms or a bilayer's lipids), appearance (colours, radii, the draw list, the cutaway), highlighted residues, principal axes |
+| `src/molecule/` | Reading PDB and mmCIF, the structure and what kind each atom is, membranes (from OPM's dummy atoms or a bilayer's lipids), appearance (colours, radii, the draw list, the cutaway), highlighted residues, principal axes, the backbone and its secondary structure, representations (cartoons, tubes, pipes, bonds) and surfaces |
 | `src/illustrate/` | Recipes: the look's settings and the style presets |
-| `src/render/` | The WebGL engine and its shaders |
+| `src/render/` | The WebGL engine and its shaders, and the line weights at each scale |
 | `src/lib/` | File formats (PNG, TIFF, SVG, project), units, marks, membrane planes, callouts, the sheet plan and overlay, the drawing set, export uses |
-| `src/worker/` | The file-reading worker and its messages |
+| `src/worker/` | The file-reading worker, the worker that builds representations, and their messages |
 | `src/app/` | Samples, fetching from RCSB, descriptions of molecules for the panel and hover |
 | `src/components/` | The interface |
 | `test-fixtures/` | Small real files for the tests |

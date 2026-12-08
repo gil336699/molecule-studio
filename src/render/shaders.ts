@@ -69,6 +69,41 @@ void main() {
   outData = vec4(z, vIndex, vUv.x, vUv.y);
 }`
 
+/**
+ * Meshes (cartoons, tubes, bonds, surfaces) write the same data as the atoms: view z, the sphere each vertex stands
+ * for + 1 (flat, from the triangle's last vertex), and the normal's x and y, so every later pass treats them alike.
+ */
+export const MESH_VERTEX = /* glsl */ `
+precision highp float;
+uniform mat4 modelViewMatrix;
+uniform mat4 projectionMatrix;
+uniform mat3 normalMatrix;
+in vec3 position;
+in vec3 normal;
+in float aGroup;
+out vec3 vView;
+out vec3 vNormal;
+flat out float vIndex;
+void main() {
+  vec4 v = modelViewMatrix * vec4(position, 1.0);
+  vView = v.xyz;
+  vNormal = normalMatrix * normal;
+  vIndex = aGroup;
+  gl_Position = projectionMatrix * v;
+}`
+
+export const MESH_FRAGMENT = /* glsl */ `
+precision highp float;
+in vec3 vView;
+in vec3 vNormal;
+flat in float vIndex;
+layout(location = 0) out vec4 outData;
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  outData = vec4(vView.z, vIndex, n.x, n.y);
+}`
+
 export const FULLSCREEN_VERTEX = /* glsl */ `
 precision highp float;
 in vec3 position;
@@ -122,6 +157,7 @@ uniform bool uShadowOn;
 uniform int uLineModel;    // 0 = Illustrate, 1 = drawing
 uniform float uStep;       // kernel spacing in pixels (line weight)
 uniform vec3 uInk;
+uniform bool uWhite;       // fill white (ink on thin parts), but for highlighted residues (tInfo z = 1)
 // Illustrate outlines
 uniform bool uContourOn;
 uniform vec4 uContour;     // low, high, depthMin (Å), depthMax (Å)
@@ -135,6 +171,7 @@ uniform vec2 uDraw;        // depth step threshold (Å), fold threshold (1 - cos
 uniform sampler2D tNearest;  // nearest drawn pixel, from the jump flood
 uniform float uOutline;      // width of the outside outline beyond the molecule's edge, px (0 = none)
 uniform float uChain;        // half width of the lines between chains, px (0 = none)
+uniform float uInside;       // opacity of the inside lines: below 1 where the parts drawn are too thin to hold them
 // colour
 uniform vec3 uFogColor;
 uniform vec2 uFog;         // front, back
@@ -156,6 +193,10 @@ float zOf(vec4 d) { return d.y < 0.5 ? FAR : d.x; }
 int indexOf(vec4 d) { return int(d.y + 0.5) - 1; }
 ivec2 cell(int i) { return ivec2(i % uInfoWidth, i / uInfoWidth); }
 // Illustrate gives the background subunit and residue 9999.
+bool spotOf(vec4 d) {
+  int i = indexOf(d);
+  return i >= 0 && texelFetch(tInfo, cell(i), 0).z > 0.5;
+}
 vec2 infoOf(vec4 d) {
   int i = indexOf(d);
   if (i < 0) return vec2(-1.0, 9999.0);
@@ -238,7 +279,7 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   vec4 d0 = data(p);
   bool covered = d0.y >= 0.5;
-  float op = uLineModel == 0 ? illustrateLines(p, d0) : drawingLines(p, d0);
+  float op = (uLineModel == 0 ? illustrateLines(p, d0) : drawingLines(p, d0)) * uInside;
   if (!covered && uOutline > 0.0) {
     // Outside outline: the background within uOutline of the molecule's edge, with round corners.
     vec4 s = texelFetch(tNearest, p, 0);
@@ -266,7 +307,9 @@ void main() {
   if (uPass == 4) {
     outColor = vec4(uInk * op, op);
   } else if (covered) {
-    vec3 base = texelFetch(tColor, cell(indexOf(d0)), 0).rgb;
+    // On a white fill, parts too thin to hold their lines (uInside < 1) take the ink instead, as a pen draws a
+    // stick far off as one line.
+    vec3 base = uWhite && !spotOf(d0) ? mix(uInk, vec3(1.0), uInside) : texelFetch(tColor, cell(indexOf(d0)), 0).rgb;
     float shade = uShadowOn ? texelFetch(tShade, p, 0).r : 1.0;
     float pfh = clamp(uFog.x - (uZRange.x - d0.x) / max(uZRange.y, 1e-3) * (uFog.x - uFog.y), 0.0, 1.0);
     vec3 c = pfh * shade * base + (1.0 - pfh) * uFogColor;
