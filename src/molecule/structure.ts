@@ -226,21 +226,38 @@ export class StructureBuilder {
     return { kind, coarse, solventIons }
   }
 
-  /** One head atom per lipid (its phosphorus, or a Martini PO4 bead), for finding a bilayer. */
-  private lipidHeads(kind: Uint8Array, residue: Int32Array): [number, number, number][] {
+  /**
+   * One head atom per lipid (its phosphorus, or a Martini PO4 bead) and the lipid's middle (the mean of its heavy
+   * atoms), for finding a bilayer.
+   */
+  private lipidHeads(kind: Uint8Array, residue: Int32Array): { heads: [number, number, number][]; middles: [number, number, number][] } {
     const P = this.elements.values.indexOf('P')
     const PO4 = this.atomNames.values.indexOf('PO4')
+    const hydrogen = new Set(['H', 'D'].map((e) => this.elements.values.indexOf(e)))
     const heads: [number, number, number][] = []
-    let last = -1
-    for (let i = 0; i < this.count; i++) {
-      if (kind[i] !== KIND.lipid) continue
-      const head = this.atomName[i] === PO4 || (P >= 0 && this.element[i] === P)
-      if (head && residue[i] !== last) {
-        heads.push([this.x[i], this.y[i], this.z[i]])
-        last = residue[i]
+    const middles: [number, number, number][] = []
+    let i = 0
+    while (i < this.count) {
+      const r = residue[i]
+      let j = i
+      let head = -1
+      const m = [0, 0, 0, 0]
+      for (; j < this.count && residue[j] === r; j++) {
+        if (kind[j] !== KIND.lipid) continue
+        if (head < 0 && (this.atomName[j] === PO4 || (P >= 0 && this.element[j] === P))) head = j
+        if (hydrogen.has(this.element[j])) continue
+        m[0] += this.x[j]
+        m[1] += this.y[j]
+        m[2] += this.z[j]
+        m[3]++
       }
+      if (head >= 0) {
+        heads.push([this.x[head], this.y[head], this.z[head]])
+        middles.push([m[0] / m[3], m[1] / m[3], m[2] / m[3]])
+      }
+      i = j
     }
-    return heads
+    return { heads, middles }
   }
 
   finish(meta: {
@@ -270,7 +287,8 @@ export class StructureBuilder {
     const notes = (meta.notes ?? []).slice()
     let membrane = meta.membrane ?? null
     if (!membrane) {
-      membrane = membraneFromHeads(this.lipidHeads(kind, residue))
+      const { heads, middles } = this.lipidHeads(kind, residue)
+      membrane = membraneFromHeads(heads, middles)
       if (membrane) notes.push(`The lipids form a bilayer, ${(membrane.halfThickness * 2).toFixed(1)} Å between its phosphate sheets.`)
     }
     if (membrane) notes.push('The views are turned so the membrane is level' + (membrane.sided ? ', its outer side up.' : '.'))

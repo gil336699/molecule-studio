@@ -36,14 +36,49 @@ export function rotationRows(q: readonly [number, number, number, number]): numb
   ]
 }
 
-/** The molecule's outline box in the view, in Å from its centre, spheres included. */
-export function viewBox(position: Float32Array, radius: Float32Array, count: number, rotation: readonly [number, number, number, number]): Box {
+/** Spheres to draw, with the section that may cut some away (see `cutAway`). */
+export interface Spheres {
+  position: Float32Array
+  radius: Float32Array
+  count: number
+  /** Per sphere: the middle of its cut group (a lipid) and 1 if the section may cut it, else 0. */
+  cut?: Float32Array
+  /** The point the section plane passes through, facing the viewer: the protein's middle. */
+  cutCenter?: [number, number, number]
+}
+
+/**
+ * The spheres a view's section cuts away: those of lipids whose middle is nearer the viewer than the protein's
+ * middle. Null when there is no section. The renderer makes the same cut on the graphics card (ATOM_VERTEX).
+ */
+export function cutAway(l: Spheres, rotation: readonly [number, number, number, number]): Uint8Array | null {
+  if (!l.cut || !l.cutCenter) return null
+  const [, , r2] = rotationRows(rotation)
+  const zc = r2[0] * l.cutCenter[0] + r2[1] * l.cutCenter[1] + r2[2] * l.cutCenter[2]
+  const out = new Uint8Array(l.count)
+  for (let i = 0; i < l.count; i++) {
+    if (l.cut[i * 4 + 3] < 0.5) continue
+    if (r2[0] * l.cut[i * 4] + r2[1] * l.cut[i * 4 + 1] + r2[2] * l.cut[i * 4 + 2] > zc) out[i] = 1
+  }
+  return out
+}
+
+/** The box of what a view draws: its section's cut spheres left out. */
+export function drawnBox(l: Spheres, rotation: readonly [number, number, number, number]): Box {
+  return viewBox(l.position, l.radius, l.count, rotation, cutAway(l, rotation))
+}
+
+/** The molecule's outline box in the view, in Å from its centre, spheres included; `skip` marks spheres left out. */
+export function viewBox(position: Float32Array, radius: Float32Array, count: number, rotation: readonly [number, number, number, number], skip?: Uint8Array | null): Box {
   const [r0, r1] = rotationRows(rotation)
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
   let maxY = -Infinity
+  let any = false
   for (let i = 0; i < count; i++) {
+    if (skip && skip[i]) continue
+    any = true
     const px = position[i * 3]
     const py = position[i * 3 + 1]
     const pz = position[i * 3 + 2]
@@ -55,7 +90,7 @@ export function viewBox(position: Float32Array, radius: Float32Array, count: num
     if (y - r < minY) minY = y - r
     if (y + r > maxY) maxY = y + r
   }
-  if (!count) return { minX: -1, maxX: 1, minY: -1, maxY: 1 }
+  if (!any) return { minX: -1, maxX: 1, minY: -1, maxY: 1 }
   return { minX, maxX, minY, maxY }
 }
 

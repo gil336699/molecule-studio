@@ -6,7 +6,7 @@
 import type { DrawList } from '../molecule/appearance'
 import { highlightOfAtoms, residueName, type CalloutStyle, type Highlight } from '../molecule/highlight'
 import type { Structure } from '../molecule/structure'
-import { rotationRows, type Box } from './marks'
+import { cutAway, rotationRows, type Box } from './marks'
 import { measureText, SHEET, type Item } from './scene'
 
 /** Where a callout points: a point on the residue, in Å in the view (x right, y up), and its text. */
@@ -48,6 +48,8 @@ export function calloutAnchors(s: Structure, list: DrawList, rotation: readonly 
     vz[i] = r2[0] * px + r2[1] * py + r2[2] * pz
   }
   const of = highlightOfAtoms(s, highlights)
+  // Lipids the section cuts away cover nothing.
+  const cut = cutAway(list, rotation)
   const anchors: Anchor[] = []
   shown.forEach(({ h, k }, order) => {
     const mine: number[] = []
@@ -58,7 +60,7 @@ export function calloutAnchors(s: Structure, list: DrawList, rotation: readonly 
     const covered = (a: number) => {
       const front = vz[a] + list.radius[a]
       for (let i = 0; i < n; i++) {
-        if (of[list.atom[i]] === k) continue
+        if (of[list.atom[i]] === k || (cut && cut[i])) continue
         const r = list.radius[i]
         const dx = vx[i] - vx[a]
         const dy = vy[i] - vy[a]
@@ -127,6 +129,8 @@ export function calloutItems(
   u: number,
   style: CalloutStyle,
   dims: boolean,
+  /** Sheet px left of the molecule already taken (by the membrane's planes): the left column stands beyond it. */
+  leftRoom = 0,
 ): Item[] {
   const sx = (x: number) => width / 2 + (x - view.pan[0]) * view.scale
   const sy = (y: number) => height / 2 - (y - view.pan[1]) * view.scale
@@ -148,7 +152,7 @@ export function calloutItems(
   const mid = (top + bottom) / 2
   for (const side of ['left', 'right'] as const) {
     const dir = side === 'left' ? -1 : 1
-    const elbow = side === 'left' ? left - GAP * u : right + ((dims ? 36 : 0) + GAP) * u
+    const elbow = side === 'left' ? left - (leftRoom + GAP) * u : right + ((dims ? 36 : 0) + GAP) * u
     // Each note at a slant from its anchor (about 27°, away from the middle), as leaders are drawn, then a line
     // apart from its neighbours, within the molecule's height.
     const want = (a: Anchor) => {

@@ -7,6 +7,7 @@
 // (saturation x 0.8). The HDAC8 in the plate measures (100, 124, 252) and (130, 156, 252), which this rule gives
 // within 3 levels.
 import { HIGHLIGHT_SATURATION, highlightOfAtoms, MUTED, type Emphasis } from './highlight'
+import type { Membrane } from './membrane'
 import { BEAD_RADIUS, KIND, type Structure } from './structure'
 
 export type ColorBy = 'molecule' | 'chain' | 'single' | 'element'
@@ -33,6 +34,11 @@ export interface Appearance {
   showLigands: boolean
   showIons: boolean
   showLipids: boolean
+  /**
+   * For a protein in a bilayer: cut away the lipids in front of the protein's middle, as a section through a
+   * building, so the protein shows in its membrane. The cut faces the viewer and turns with the view.
+   */
+  section: boolean
   /** Chains left out of the picture, by id. */
   hiddenChains: string[]
   /** Biological assembly to build, or '' for the atoms as written in the file. */
@@ -60,6 +66,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   showLigands: true,
   showIons: true,
   showLipids: true,
+  section: true,
   hiddenChains: [],
   assembly: '',
   radiusScale: 1,
@@ -126,6 +133,12 @@ export interface DrawList {
   extent: number
   /** Per subunit: [chain index, copy]. */
   subunits: [number, number][]
+  /** The membrane, moved with the spheres to centre on them; null in an assembly, whose copies are turned. */
+  membrane: Membrane | null
+  /** The section (see `Appearance.section` and `cutAway` in lib/marks): per sphere, its lipid's middle and 1, or 0s. */
+  cut?: Float32Array
+  /** The protein's middle, which the section plane passes through. */
+  cutCenter?: [number, number, number]
 }
 
 /** Hue for each molecule or chain, so the UI can show swatches that match the picture. */
@@ -282,5 +295,40 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     const d = Math.hypot(position[i * 3], position[i * 3 + 1], position[i * 3 + 2]) + radius[i]
     if (d > extent) extent = d
   }
-  return { count, position, radius, color, subunit, residue, atom, copy, center, extent, subunits }
+  const membrane = s.membrane && !asm ? { ...s.membrane, center: [0, 1, 2].map((k) => s.membrane!.center[k] - center[k]) as [number, number, number] } : null
+  const section = a.section && s.membrane?.planes === 'phosphate' ? sectionOf(s, position, atom, copy, count) : null
+  return { count, position, radius, color, subunit, residue, atom, copy, center, extent, subunits, membrane, ...section }
+}
+
+/**
+ * The section for a protein in a bilayer: each lipid sphere gets its lipid's middle (one lipid in one assembly copy),
+ * and the plane passes through the protein's middle. Null without both lipids and a polymer.
+ */
+function sectionOf(s: Structure, position: Float32Array, atom: Uint32Array, copy: Uint16Array, count: number): { cut: Float32Array; cutCenter: [number, number, number] } | null {
+  const sums = new Map<number, number[]>()
+  const middle = [0, 0, 0, 0]
+  for (let i = 0; i < count; i++) {
+    const k = s.kind[atom[i]]
+    if (k <= KIND.nucleic) {
+      for (let c = 0; c < 3; c++) middle[c] += position[i * 3 + c]
+      middle[3]++
+    } else if (k === KIND.lipid) {
+      const key = s.residue[atom[i]] * 65536 + copy[i]
+      const t = sums.get(key) ?? [0, 0, 0, 0]
+      for (let c = 0; c < 3; c++) t[c] += position[i * 3 + c]
+      t[3]++
+      sums.set(key, t)
+    }
+  }
+  if (!middle[3] || !sums.size) return null
+  const cut = new Float32Array(count * 4)
+  for (let i = 0; i < count; i++) {
+    if (s.kind[atom[i]] !== KIND.lipid) continue
+    const t = sums.get(s.residue[atom[i]] * 65536 + copy[i])!
+    cut[i * 4] = t[0] / t[3]
+    cut[i * 4 + 1] = t[1] / t[3]
+    cut[i * 4 + 2] = t[2] / t[3]
+    cut[i * 4 + 3] = 1
+  }
+  return { cut, cutCenter: [middle[0] / middle[3], middle[1] / middle[3], middle[2] / middle[3]] }
 }

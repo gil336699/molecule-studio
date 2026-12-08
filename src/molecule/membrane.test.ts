@@ -236,6 +236,23 @@ describe('membranes', () => {
     expect(m.halfThickness).toBeCloseTo(19, 0)
   })
 
+  it('are found in a patch narrower than the bilayer is thick, from the way the lipids point', () => {
+    // Half a bilayer cut away in front of a protein: 120 Å across, 25 Å deep, 38 Å thick.
+    let seed = 3
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
+    const heads: [number, number, number][] = []
+    const middles: [number, number, number][] = []
+    for (let i = 0; i < 120; i++) {
+      const side = i % 2 ? 19 : -19
+      const p: [number, number, number] = [60 * rand(), 12.5 * rand(), side + rand()]
+      heads.push(p)
+      middles.push([p[0] + 2 * rand(), p[1] + 2 * rand(), p[2] - Math.sign(side) * 10])
+    }
+    const m = membraneFromHeads(heads, middles)!
+    expect(m.normal[2]).toBeCloseTo(1, 2)
+    expect(m.halfThickness).toBeCloseTo(19, 0)
+  })
+
   it('are not found in a few bound lipids or a ball of them', () => {
     expect(membraneFromHeads(bilayer([0, 0, 1], 19, 12))).toBeNull()
     let seed = 7
@@ -266,6 +283,14 @@ describe('membranes', () => {
     expect(r[0]).toBeCloseTo(0)
     expect(r[1]).toBeCloseTo(1)
     expect(r[2]).toBeCloseTo(0)
+  })
+
+  it('let the protein, not the bilayer round it, set which way is across', () => {
+    const m = { normal: [0, 0, 1] as [number, number, number], center: [0, 0, 0] as [number, number, number], halfThickness: 19, planes: 'phosphate' as const, sided: false }
+    // A protein long along y (points 0-1) in a bilayer patch long along x (points 2-3).
+    const pts = new Float32Array([0, -20, 0, 0, 20, 0, -60, 0, 0, 60, 0, 0])
+    expect(Math.abs(membraneAxes(m, pts, 4)[0][0])).toBeCloseTo(1)
+    expect(Math.abs(membraneAxes(m, pts, 4, (i) => i < 2)[0][1])).toBeCloseTo(1)
   })
 
   it('are found when a simulation file is read', () => {

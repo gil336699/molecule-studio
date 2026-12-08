@@ -11,7 +11,9 @@ import type { CalloutStyle } from '../molecule/highlight'
 import { calloutItems, calloutRoom, type Anchor } from './callouts'
 import type { Recipe } from '../illustrate/recipe'
 import { layoutSet, type SetCell } from './drawingSet'
-import { fitBox, MARK_STYLE, sheetMarks, type Box, type Mark } from './marks'
+import { fitBox, MARK_STYLE, sheetMarks, type Box, type Mark, type Spheres } from './marks'
+import type { Membrane } from '../molecule/membrane'
+import { PLANE_ROOM, planeItems, type Planes } from './membraneMarks'
 import type { ExportOptions, SheetOptions } from './project'
 import { measureText, SHEET, type Item, type Layer } from './scene'
 import { drawingScale, formatScale, MAX_AREA, MAX_SIDE, MM_PER_IN, toPx } from './units'
@@ -41,6 +43,15 @@ export interface PlanInput {
   legend: { w: number; h: number }
   /** Callouts to highlighted residues: a crop keeps room beside the molecule for their notes. */
   callouts?: { anchors: Anchor[]; style: CalloutStyle }
+  /** The membrane's planes in the view: a crop keeps room left of the molecule for their dimension. */
+  planes?: Planes | null
+}
+
+/** Sheet px beside the molecule for callouts' notes, and on the left for the membrane's planes when drawn. */
+function sideRoom(input: Omit<PlanInput, 'view'>): { left: number; right: number } {
+  const notes = input.callouts ? calloutRoom(input.callouts.anchors, input.box, input.callouts.style) : { left: 0, right: 0 }
+  const planes = input.planes && input.sheet.membrane && input.sheet.layout === 'single' ? PLANE_ROOM : 0
+  return { left: notes.left + planes, right: notes.right }
 }
 
 export interface SheetPlan {
@@ -112,7 +123,8 @@ export function planSheet(input: PlanInput): SheetPlan {
     const bottom = stage.height / 2 - (box.minY - view.pan[1]) * view.scale
     const mw = Math.max(right - left, 1)
     const mh = Math.max(bottom - top, 1)
-    const notes = input.callouts ? calloutRoom(input.callouts.anchors, box, input.callouts.style) : undefined
+    const side = sideRoom(input)
+    const notes = side.left || side.right ? side : undefined
     // Widths in sheet px: the frame's, and the molecule's within it.
     let frameW: number
     let molW: number
@@ -170,7 +182,7 @@ export function fitView(input: Omit<PlanInput, 'view'>, fill = 0.72): { scale: n
     const plan = planSheet({ ...input, view: { scale, pan } })
     const p = plan.picture
     // The molecule fills the picture less the callouts' columns beside it.
-    const notes = input.callouts ? calloutRoom(input.callouts.anchors, box, input.callouts.style) : { left: 0, right: 0 }
+    const notes = sideRoom(input)
     const l = Math.min(notes.left * plan.screenUnit, p.w / 3)
     const r = Math.min(notes.right * plan.screenUnit, p.w / 3)
     const f = fitBox(box, p.w - l - r, p.h, fill)
@@ -228,7 +240,8 @@ export interface OverlayInput {
   legend: LegendRow[]
   title: [string, string][]
   stacked: boolean
-  single?: { box: Box; scale: number; pan: readonly [number, number] }
+  /** `planes`: the membrane's, when the view sees it level. */
+  single?: { box: Box; scale: number; pan: readonly [number, number]; planes?: Planes | null }
   /** `band`: output px under the views that hold the legend, when it is too large for the top-right cell. */
   set?: { cells: SetCell[]; scale: number; band?: number }
   callouts?: { anchors: Anchor[]; style: CalloutStyle }
@@ -248,7 +261,9 @@ export function overlayItems(o: OverlayInput): Item[] {
       barLift: o.stacked ? (legendBox.h + 14) * u : 0,
     })
     items.push(...markItems(marks, 0, 0, u))
-    if (o.callouts?.anchors.length) items.push(...calloutItems(o.callouts.anchors, o.single.box, o.single, width, ph, u, o.callouts.style, sheet.dimensions))
+    const planes = sheet.membrane ? o.single.planes : null
+    if (planes) items.push(...planeItems(planes, o.single.box, o.single, width, ph, u, sheet))
+    if (o.callouts?.anchors.length) items.push(...calloutItems(o.callouts.anchors, o.single.box, o.single, width, ph, u, o.callouts.style, sheet.dimensions, planes ? PLANE_ROOM : 0))
     if (sheet.legend) items.push(...legend(o.legend, 16 * u, ph - 16 * u, u, 'left'))
   }
   if (o.set) {
@@ -257,6 +272,7 @@ export function overlayItems(o: OverlayInput): Item[] {
         const marks = sheetMarks(c.box, { scale: o.set.scale, pan: c.pan }, c.w, c.picture, { dimensions: true, scaleBar: false, lengthUnit: sheet.lengthUnit, unit: u })
         items.push(...markItems(marks, c.x, c.y, u))
       }
+      if (sheet.membrane && c.planes) items.push(...planeItems(c.planes, c.box, { scale: o.set.scale, pan: c.pan }, c.w, c.picture, u, sheet, c.x, c.y))
       items.push(...viewTitle(c.number, c.title, c.x + 14 * u, c.y + c.h - 11 * u, u))
     }
     // The cell rules, as on a drawing sheet, and the rule over the legend's band.
@@ -282,7 +298,7 @@ export function overlayItems(o: OverlayInput): Item[] {
  * top-right view keeps room for it, so the legend in that corner stays clear of the view and its dimensions.
  */
 export function setCells(
-  list: { position: Float32Array; radius: Float32Array; count: number },
+  list: Spheres & { membrane?: Membrane | null },
   axes: number[][],
   width: number,
   pictureHeight: number,
@@ -291,7 +307,7 @@ export function setCells(
 ): { cells: SetCell[]; scale: number; band: number } {
   const ph = Math.max(1, pictureHeight)
   const { reserve, band } = setLegend(width, ph, unit, legend)
-  const set = layoutSet(list.position, list.radius, list.count, axes, width, Math.max(1, ph - band), unit, reserve)
+  const set = layoutSet(list, axes, width, Math.max(1, ph - band), unit, reserve)
   return { ...set, band }
 }
 

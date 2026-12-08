@@ -89,7 +89,7 @@ describe('drawing set', () => {
   const axes = principalAxes(position, radius.length)
 
   it('aligns the top view with the front across and the side view with the front up and down', () => {
-    const set = layoutSet(position, radius, radius.length, axes, 800, 600, 1)
+    const set = layoutSet({ position, radius, count: radius.length }, axes, 800, 600, 1)
     const cell = (v: string) => set.cells.find((c) => c.view === v)!
     expect(cell('top').pan[0]).toBeCloseTo(cell('front').pan[0])
     expect(cell('side').pan[1]).toBeCloseTo(cell('front').pan[1])
@@ -99,7 +99,7 @@ describe('drawing set', () => {
   })
 
   it('draws all four views at one scale that fits the largest', () => {
-    const set = layoutSet(position, radius, radius.length, axes, 800, 600, 1)
+    const set = layoutSet({ position, radius, count: radius.length }, axes, 800, 600, 1)
     for (const c of set.cells) {
       const b = c.box
       expect((b.maxX - b.minX) * set.scale).toBeLessThanOrEqual(c.w)

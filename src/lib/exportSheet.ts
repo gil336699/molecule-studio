@@ -7,7 +7,8 @@ import type { MoleculeRenderer, ViewState } from '../render/renderer'
 import type { LegendRow } from '../app/model'
 import type { CalloutStyle } from '../molecule/highlight'
 import type { Anchor } from './callouts'
-import { viewBox } from './marks'
+import { drawnBox } from './marks'
+import { planesInView } from './membraneMarks'
 import { withDpi } from './png'
 import type { ExportOptions, SheetOptions } from './project'
 import { paintCanvas, paintSvg, type Item, type Layer, type Picture } from './scene'
@@ -40,7 +41,8 @@ export function planExport(req: Pick<SheetRequest, 'list' | 'recipe' | 'view' | 
   return planSheet({
     stage: req.stage,
     view: req.view,
-    box: viewBox(req.list.position, req.list.radius, req.list.count, req.view.rotation),
+    box: drawnBox(req.list, req.view.rotation),
+    planes: planesInView(req.list.membrane, req.view.rotation),
     sheet: req.sheet,
     options: req.options,
     recipe: req.recipe,
@@ -146,9 +148,10 @@ export async function buildSheet(req: SheetRequest, plan: SheetPlan): Promise<It
       onProgress: req.onProgress,
     })
     pictures.forEach((picture, k) => items.push({ t: 'image', layer: PASS_LAYER[passes[k]], x: 0, y: 0, w: width, h: ph, picture }))
-    const box = viewBox(list.position, list.radius, list.count, req.view.rotation)
+    const box = drawnBox(list, req.view.rotation)
+    const planes = planesInView(list.membrane, req.view.rotation)
     const title = titleCells(req.title, scaleLabel(scale, o), date)
-    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: req.legend, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan }, callouts: req.callouts }))
+    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: req.legend, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan, planes }, callouts: req.callouts }))
   }
   return items
 }

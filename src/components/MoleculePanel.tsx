@@ -199,6 +199,21 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                 onChange={(v) => update((x) => ({ ...x, showHydrogen: v }))}
               />
             </div>
+            {structure.membrane?.planes === 'phosphate' && info.lipids.length > 0 && (
+              <div className="row two">
+                <Check
+                  label={a.showLipids ? 'Section through the bilayer' : 'Section through the bilayer (lipids hidden)'}
+                  tip={
+                    a.showLipids
+                      ? 'Cut away the lipids in front of the protein’s middle, as an architect’s section cuts a building, so the protein shows in its membrane. The cut turns with the view.'
+                      : 'Show the lipids to cut them.'
+                  }
+                  checked={a.section && a.showLipids}
+                  disabled={!a.showLipids}
+                  onChange={(v) => update((x) => ({ ...x, section: v }))}
+                />
+              </div>
+            )}
           </Section>
 
           <Section title="Colours">

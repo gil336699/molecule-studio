@@ -21,6 +21,8 @@ interface Props {
   onExport: () => void
   onSaveProject: () => void
   scaleText: string
+  /** Whether the molecule has a membrane to mark, and if not, why. */
+  membrane: { has: boolean; why: string }
 }
 
 const LINE_WEIGHTS: { value: string; label: string }[] = [
@@ -66,8 +68,8 @@ function NumberRow({ id, label, tip, value, min, step, onChange, children }: { i
   )
 }
 
-export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, onUse, onSize, plan, exporting, canExport, onExport, onSaveProject, scaleText }: Props) {
-  const toggle = (k: 'dimensions' | 'scaleBar' | 'legend' | 'titleBlock') => (v: boolean) => updateSheet((x) => ({ ...x, [k]: v }))
+export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, onUse, onSize, plan, exporting, canExport, onExport, onSaveProject, scaleText, membrane }: Props) {
+  const toggle = (k: 'dimensions' | 'membrane' | 'scaleBar' | 'legend' | 'titleBlock') => (v: boolean) => updateSheet((x) => ({ ...x, [k]: v }))
   const setUnit = (unit: Unit) =>
     updateOptions((x) => (x.unit === unit ? x : { ...x, unit, width: convert(x.width, x.unit, unit, x.dpi), height: convert(x.height, x.unit, unit, x.dpi) }))
   const preset = sizeOf(o)
@@ -154,6 +156,17 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, o
       <Section title="On the drawing">
         <div className="stack">
           <Check label="Dimensions" tip="The molecule’s width and height in the view, as redline dimensions." checked={s.dimensions} onChange={toggle('dimensions')} />
+          <Check
+            label={membrane.has ? 'Membrane planes' : 'Membrane planes (no membrane)'}
+            tip={
+              membrane.has
+                ? 'The membrane’s two faces as phantom lines, labelled outside and inside, with its thickness. Drawn when the membrane is level in the view, as in Front and Side.'
+                : membrane.why
+            }
+            checked={s.membrane && membrane.has}
+            disabled={!membrane.has}
+            onChange={toggle('membrane')}
+          />
           <Check label="Scale bar" tip="A bar of solid and open blocks of a round length." checked={s.scaleBar} onChange={toggle('scaleBar')} />
           <Check label="Legend" tip="What each colour is." checked={s.legend} onChange={toggle('legend')} />
           <Check label="Title block" tip="The molecule, its PDB ID, the view, the scale and the date, ruled across the bottom of the sheet." checked={s.titleBlock} onChange={toggle('titleBlock')} />

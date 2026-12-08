@@ -7,7 +7,12 @@
 // 3. Compose: flat colour x shadow, fog, then the ink. Two line models: Illustrate's graded contour, subunit and
 //    residue outlines, or the drawing lines of gil336699.github.io's 3D viewer (depth steps and folds).
 
-export const ATOM_VERTEX = /* glsl */ `
+/**
+ * The atoms' vertex shader. With `cut`, a section cuts away lipids: aCut holds each sphere's lipid middle and 1 (0
+ * for spheres it never cuts), and a lipid whose middle is nearer the viewer than uCutCenter (the protein's middle)
+ * is moved off the picture, from every pass at once. cutAway in lib/marks makes the same test for the marks.
+ */
+export const atomVertex = (cut: boolean) => /* glsl */ `
 precision highp float;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
@@ -20,7 +25,20 @@ out vec2 vUv;
 out vec3 vCenter;
 out float vRadius;
 flat out float vIndex;
-void main() {
+${cut ? 'in vec4 aCut;\nuniform vec3 uCutCenter;' : ''}
+void main() {${
+  cut
+    ? `
+  if (aCut.w > 0.5 && (modelViewMatrix * vec4(aCut.xyz, 1.0)).z > (modelViewMatrix * vec4(uCutCenter, 1.0)).z) {
+    vUv = vec2(0.0);
+    vCenter = vec3(0.0);
+    vRadius = 0.0;
+    vIndex = 0.0;
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }`
+    : ''
+}
   vec4 c = modelViewMatrix * vec4(aCenter, 1.0);
   float r = aRadius * uRadiusScale;
   vUv = position.xy;
@@ -30,6 +48,8 @@ void main() {
   // The square sits at the front of the sphere, so its depth is never behind the surface it carries.
   gl_Position = projectionMatrix * vec4(c.xy + position.xy * r, c.z + r, 1.0);
 }`
+
+export const ATOM_VERTEX = atomVertex(false)
 
 export const ATOM_FRAGMENT = /* glsl */ `
 precision highp float;

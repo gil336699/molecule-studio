@@ -20,6 +20,8 @@ export interface SheetOptions {
   legend: boolean
   titleBlock: boolean
   lengthUnit: 'A' | 'nm'
+  /** The membrane's planes, where the file marks a membrane and the view sees it level. */
+  membrane: boolean
 }
 
 /** What an export is for. Choosing one sets the size, file and marks to suit; any of them can be changed after. */
@@ -69,7 +71,7 @@ export interface Project {
   emphasis: Emphasis
 }
 
-export const DEFAULT_SHEET: SheetOptions = { layout: 'single', dimensions: true, scaleBar: true, legend: true, titleBlock: false, lengthUnit: 'A' }
+export const DEFAULT_SHEET: SheetOptions = { layout: 'single', dimensions: true, scaleBar: true, legend: true, titleBlock: false, lengthUnit: 'A', membrane: true }
 export const DEFAULT_EXPORT: ExportOptions = {
   purpose: 'paper',
   format: 'tiff',

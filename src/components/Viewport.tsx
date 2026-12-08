@@ -8,7 +8,8 @@ import type { DrawingView } from '../molecule/axes'
 import { cloneRecipe, type Recipe } from '../illustrate/recipe'
 import { MoleculeRenderer, type Quality, type ViewState } from '../render/renderer'
 import type { SetCell } from '../lib/drawingSet'
-import { viewBox } from '../lib/marks'
+import { drawnBox } from '../lib/marks'
+import { planesInView } from '../lib/membraneMarks'
 import type { ExportOptions, SheetOptions } from '../lib/project'
 import type { LegendRow } from '../app/model'
 import type { CalloutStyle } from '../molecule/highlight'
@@ -87,16 +88,17 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const planFor = useCallback((v: ViewState) => {
     const l = listRef.current!
     const { sheet: s, options: o, legend: rows, recipe: r, callouts: notes } = latest.current
-    const box = viewBox(l.position, l.radius, l.count, v.rotation)
+    const box = drawnBox(l, v.rotation)
     const c = s.layout === 'single' ? notes(v.rotation) : undefined
-    return { box, callouts: c, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 }, callouts: c }) }
+    const planes = planesInView(l.membrane, v.rotation)
+    return { box, callouts: c, planes, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 }, callouts: c, planes }) }
   }, [])
 
   const updateMarks = useCallback(() => {
     const l = listRef.current
     if (!l || !l.count) return setOverlay(null)
     const { sheet: s, options: o, legend: rows, title: info } = latest.current
-    const { box, plan, callouts: c } = planFor(view.current)
+    const { box, plan, callouts: c, planes } = planFor(view.current)
     if (s.layout === 'set') return setOverlay({ plan, items: [] })
     const scale = view.current.scale
     const items = overlayItems({
@@ -108,7 +110,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       legend: rows,
       title: titleCells(info, scaleLabel(scale * plan.zoom, o), localDate()),
       stacked: plan.stacked,
-      single: { box, scale, pan: plan.pan },
+      single: { box, scale, pan: plan.pan, planes },
       callouts: c,
     })
     setOverlay({ plan, items })
@@ -330,7 +332,8 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         const { sheet: s, options: o, legend: rows, recipe: r, callouts: notes } = latest.current
         const fit = fitView({
           stage: { width, height },
-          box: viewBox(l.position, l.radius, l.count, rotation),
+          box: drawnBox(l, rotation),
+          planes: planesInView(l.membrane, rotation),
           sheet: s,
           options: o,
           recipe: r,

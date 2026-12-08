@@ -2,7 +2,9 @@
 // out in third-angle projection as on an engineering drawing. The top view sits over the front view and shares its
 // left-right axis; the side view sits to the right and shares its up-down axis, so features line up across views.
 import { viewRotation, type DrawingView } from '../molecule/axes'
-import { fitBox, viewBox, type Box } from './marks'
+import type { Membrane } from '../molecule/membrane'
+import { drawnBox, fitBox, type Box, type Spheres } from './marks'
+import { planesInView, type Planes } from './membraneMarks'
 
 export interface SetCell {
   view: DrawingView
@@ -18,6 +20,8 @@ export interface SetCell {
   rotation: [number, number, number, number]
   pan: [number, number]
   box: Box
+  /** The membrane's planes, when the view sees it level and edge-on. */
+  planes: Planes | null
 }
 
 export const SET_TITLES: Record<DrawingView, string> = { top: 'Top', axo: 'Axonometric', front: 'Front', side: 'Right side' }
@@ -27,9 +31,7 @@ export const SET_TITLES: Record<DrawingView, string> = { top: 'Top', axo: 'Axono
  * height kept free at the top of the top-right cell, in output px, for the legend: that view is fitted below it.
  */
 export function layoutSet(
-  position: Float32Array,
-  radius: Float32Array,
-  count: number,
+  list: Spheres & { membrane?: Membrane | null },
   axes: number[][],
   width: number,
   height: number,
@@ -42,7 +44,7 @@ export function layoutSet(
   const h = height / 2
   const cells = order.map((view, k) => {
     const rotation = viewRotation(axes, view)
-    const box = viewBox(position, radius, count, rotation)
+    const box = drawnBox(list, rotation)
     return {
       view,
       number: k + 1,
@@ -56,6 +58,7 @@ export function layoutSet(
       rotation,
       pan: [(box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2] as [number, number],
       box,
+      planes: planesInView(list.membrane, rotation),
     }
   })
   // One scale for all four: the one that fits the largest view, with room for its dimensions.

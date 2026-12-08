@@ -90,15 +90,21 @@ export default function App() {
   const structure = doc?.structure ?? null
   const info = doc?.info ?? null
   const geometryKey = doc
-    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
+    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.section, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
     : ''
   const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, emphasis) : null), [doc, appearance, emphasis])
   // A membrane protein is drawn the way biologists do: the membrane level, its outer side up. An assembly's copies
   // are turned by its operators, so they keep the molecule's own axes.
   const membrane = structure?.membrane && !appearance.assembly ? structure.membrane : null
   const axes = useMemo(
-    () => (list && list.count ? (membrane ? membraneAxes(membrane, list.position, list.count) : principalAxes(list.position, list.count)) : null),
-    [list, membrane],
+    () => {
+      if (!list || !list.count || !structure) return null
+      if (!membrane) return principalAxes(list.position, list.count)
+      // The protein (or nucleic acid) sets which way is across, not the patch of bilayer round it.
+      const polymer = (i: number) => structure.kind[list.atom[i]] <= KIND.nucleic
+      return membraneAxes(membrane, list.position, list.count, polymer)
+    },
+    [list, membrane, structure],
   )
   const legend = useMemo(() => {
     if (!doc) return []
@@ -909,6 +915,12 @@ export default function App() {
                   onExport={() => void doExport()}
                   onSaveProject={() => void saveProject()}
                   scaleText={scaleText}
+                  membrane={{
+                    has: !!membrane,
+                    why: structure?.membrane
+                      ? 'An assembly’s copies turn by their own operators, so its views don’t keep the membrane level.'
+                      : 'This file marks no membrane: it has neither OPM’s dummy atoms nor a flat bilayer of lipids.',
+                  }}
                 />
               )}
             </div>

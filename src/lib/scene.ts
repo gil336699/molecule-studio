@@ -2,9 +2,9 @@
 // one for SVG, so the two formats hold the same drawing. Each item names its layer; the SVG keeps them as named
 // groups, which Illustrator, Inkscape and Affinity open as layers.
 
-export type Layer = 'Background' | 'Molecule' | 'Colour' | 'Shadow' | 'Depth fade' | 'Lines' | 'Dimensions' | 'Callouts' | 'Scale bar' | 'View titles' | 'Legend' | 'Title block'
+export type Layer = 'Background' | 'Molecule' | 'Colour' | 'Shadow' | 'Depth fade' | 'Lines' | 'Membrane' | 'Dimensions' | 'Callouts' | 'Scale bar' | 'View titles' | 'Legend' | 'Title block'
 /** Bottom to top. Colour, Shadow, Depth fade and Lines are the molecule taken apart, for designers. */
-export const LAYERS: Layer[] = ['Background', 'Molecule', 'Colour', 'Shadow', 'Depth fade', 'Lines', 'Dimensions', 'Callouts', 'View titles', 'Scale bar', 'Legend', 'Title block']
+export const LAYERS: Layer[] = ['Background', 'Molecule', 'Colour', 'Shadow', 'Depth fade', 'Lines', 'Membrane', 'Dimensions', 'Callouts', 'View titles', 'Scale bar', 'Legend', 'Title block']
 
 export interface Picture {
   width: number

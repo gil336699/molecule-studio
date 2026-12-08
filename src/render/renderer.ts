@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import type { DrawList } from '../molecule/appearance'
 import { hexToRgb, type Recipe } from '../illustrate/recipe'
-import { ATOM_FRAGMENT, ATOM_VERTEX, COMPOSE_FRAGMENT, DOWNSAMPLE_FRAGMENT, FULLSCREEN_VERTEX, JUMP_FRAGMENT, SEED_FRAGMENT, SHADOW_FRAGMENT } from './shaders'
+import { ATOM_FRAGMENT, ATOM_VERTEX, atomVertex, COMPOSE_FRAGMENT, DOWNSAMPLE_FRAGMENT, FULLSCREEN_VERTEX, JUMP_FRAGMENT, SEED_FRAGMENT, SHADOW_FRAGMENT } from './shaders'
 
 export interface ViewState {
   /** Rotation of the molecule as a quaternion x, y, z, w. */
@@ -49,6 +49,8 @@ export class MoleculeRenderer {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100)
   private mesh: THREE.Mesh | null = null
   private atomMaterial: THREE.RawShaderMaterial
+  /** The same, with the section's cut (see atomVertex). */
+  private cutMaterial: THREE.RawShaderMaterial
   private shadowMaterial: THREE.RawShaderMaterial
   private composeMaterial: THREE.RawShaderMaterial
   private downMaterial: THREE.RawShaderMaterial
@@ -83,6 +85,13 @@ export class MoleculeRenderer {
       vertexShader: ATOM_VERTEX,
       fragmentShader: ATOM_FRAGMENT,
       uniforms: { uRadiusScale: { value: 1 } },
+    })
+    this.cutMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: atomVertex(true),
+      fragmentShader: ATOM_FRAGMENT,
+      // The radius scale is shared, so both materials follow it.
+      uniforms: { uRadiusScale: this.atomMaterial.uniforms.uRadiusScale, uCutCenter: { value: new THREE.Vector3() } },
     })
     const tri = new THREE.BufferGeometry()
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3))
@@ -176,7 +185,11 @@ export class MoleculeRenderer {
     for (let i = 0; i < n; i++) index[i] = i + 1
     g.setAttribute('aIndex', new THREE.InstancedBufferAttribute(index, 1))
     g.instanceCount = n
-    this.mesh = new THREE.Mesh(g, this.atomMaterial)
+    if (list.cut && list.cutCenter) {
+      g.setAttribute('aCut', new THREE.InstancedBufferAttribute(list.cut, 4))
+      ;(this.cutMaterial.uniforms.uCutCenter.value as THREE.Vector3).set(...list.cutCenter)
+    }
+    this.mesh = new THREE.Mesh(g, list.cut && list.cutCenter ? this.cutMaterial : this.atomMaterial)
     this.mesh.frustumCulled = false
     this.group.add(this.mesh)
 
