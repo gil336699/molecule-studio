@@ -195,8 +195,11 @@ export class StructureBuilder {
       const res = resNames[this.resName[i0]]
       const het = this.isHet[i0]
       let whole: Kind | -1 = -1
-      if (WATER.has(res) || (!het && MD_WATER.has(res))) whole = KIND.water
-      else if (LIPIDS.has(res) || DETERGENTS.has(res) || (!het && MD_LIPIDS.has(res))) whole = KIND.lipid
+      // Simulation programs' names clash with the dictionary's (DHA is dehydroalanine there, T3P a nucleotide), so a
+      // residue with an amino acid's backbone or a nucleotide's sugar keeps its chain.
+      const md = !het && !backbone(r) && !sugar(r)
+      if (WATER.has(res) || (md && MD_WATER.has(res))) whole = KIND.water
+      else if (LIPIDS.has(res) || DETERGENTS.has(res) || (md && MD_LIPIDS.has(res))) whole = KIND.lipid
       else if (!het) {
         if (AMINO.has(res)) whole = KIND.protein
         else if (NUCLEIC.has(res) || sugar(r)) whole = KIND.nucleic
@@ -292,7 +295,7 @@ export class StructureBuilder {
       if (membrane) notes.push(`The lipids form a bilayer, ${(membrane.halfThickness * 2).toFixed(1)} Å between its phosphate sheets.`)
     }
     if (membrane) notes.push('The views are turned so the membrane is level' + (membrane.sided ? ', its outer side up.' : '.'))
-    if (coarse) notes.push(`This is a coarse-grained model: each bead stands for about four atoms and is drawn ${BEAD_RADIUS} Å in radius.`)
+    if (coarse) notes.push(`This is a coarse-grained model: each bead stands for about four heavy atoms with their hydrogens, and is drawn ${BEAD_RADIUS} Å in radius.`)
     const entities = meta.entities.slice()
     // A chain with no id (simulation files often have none) is named for what it holds.
     const blankName = (ci: number) => {
@@ -370,7 +373,7 @@ const AMINO = new Set(
 )
 const WATER = new Set(['HOH', 'WAT', 'DOD', 'H2O', 'TIP', 'TIP3', 'SOL'])
 /** Water as simulation programs name it (W is Martini's four-water bead), on ATOM records only: W is also tungsten. */
-const MD_WATER = new Set('W WF PW SPC SPCE T3P T4P T5P TIP4 TIP5 OPC'.split(' '))
+const MD_WATER = new Set('W WF PW SW TW SPC SPCE T3P T4P T5P TIP4 TIP5 OPC'.split(' '))
 const NOBLE = new Set(['HE', 'NE', 'AR', 'KR', 'XE'])
 
 /**
@@ -381,13 +384,14 @@ const NOBLE = new Set(['HE', 'NE', 'AR', 'KR', 'XE'])
 export const LIPIDS = new Set(
   [
     // Phosphatidylcholines, -ethanolamines, -glycerols, -serines, phosphatidic acid, cardiolipin, inositides.
-    'PC1 PCW POV PLC LPC MC3 PX4 6PL PEE PEF PEV 3PE PTY 8PE PGT PGV PGW LHG PSF P5S LPP CDL PIO',
+    'PC1 PCW POV LBN PLC LPC MC3 PX4 6PL PEE PEF PEV PEK 3PE PTY 8PE PGT PGV PGW LHG PSF P5S 17F LPP 3PH D21 CDL PIO',
     // Sphingosine, cholesterol, cholesteryl hemisuccinate.
     'SPH CLR Y01',
-    // Palmitic, myristic, oleic, stearic, lauric acid; monoolein; diacylglycerol and the thylakoid glycolipids.
+    // Palmitic, myristic, oleic, stearic, lauric acid; monoolein (OLC, and MPG, an isomer depositors use for it);
+    // diacylglycerol and the thylakoid glycolipids.
     'PLM MYR OLA STE DAO OLC OLB MPG DGA LMG DGD SQD',
-    // Archaeol and squalane (archaeal membranes); decane to hexadecane.
-    'LI1 SQU D10 UND D12 MYS R16',
+    // Archaeal lipids: archaeol and the chain fragment SQU (trimethyltetracosane); decane to hexadecane.
+    'LI1 SQU D10 UND D12 TRD C14 MYS R16',
   ]
     .join(' ')
     .split(' '),
@@ -401,8 +405,11 @@ export const DETERGENTS = new Set('LMT DMU UMQ BNG BOG HTG LDA CPS C8E SDS LMN 2
 const MD_LIPIDS = new Set(
   [
     'POPC POPE POPG POPS POPA POPI DPPC DPPE DPPG DPPS DOPC DOPE DOPG DOPS DMPC DMPE DMPG DLPC DLPE DSPC DSPE DYPC',
-    'PLPC SOPC SDPC SAPC PAPC DAPC DUPC DIPC PVPC PVPE CHL1 CHOL ERG PSM SSM DPSM CER TOCL CDL1 CDL2 CARD PIP2 POP2 SAPI',
-    'PA PC OL PE PS PGR ST MY LA AR DHA CHL',
+    // CHARMM's longer names are cut to four letters in PDB files: TOCL1, CER160 and POPI24 come as TOCL, CER1, POPI.
+    'PLPC SOPC SDPC SAPC PAPC DAPC DUPC DIPC PVPE CHL1 CHOL ERG PSM SSM DPSM DPCE CER1 CER2 TOCL CDL0 CDL1 CDL2 PIP2 POP2 SAPI',
+    // Lipid21's residues (lipid21.lib): tails PA (palmitoyl), OL, ST, MY, LAL, AR, DHA, SA; heads PC, PE, PS, PGR, PGS,
+    // PH- (phosphatidic acid), SPM; cholesterol CHL.
+    'PA OL ST MY LAL AR DHA SA PC PE PS PGR PGS PH- SPM CHL',
     'DPP POP DOP DMP DLP DSP CHO',
   ]
     .join(' ')
@@ -410,7 +417,7 @@ const MD_LIPIDS = new Set(
 )
 /** Ions as simulation programs name them, with their elements, on ATOM records only (SOD and CLA are other chemicals' codes). */
 const MD_IONS: Record<string, string> = {
-  SOD: 'Na', CLA: 'Cl', POT: 'K', CAL: 'Ca', CES: 'Cs', LIT: 'Li', RUB: 'Rb', ZN2: 'Zn',
+  SOD: 'Na', CLA: 'Cl', POT: 'K', CAL: 'Ca', CES: 'Cs', LIT: 'Li', RUB: 'Rb', ZN2: 'Zn', BAR: 'Ba', CD2: 'Cd',
   NA: 'Na', CL: 'Cl', K: 'K', CA: 'Ca', MG: 'Mg', ZN: 'Zn', 'NA+': 'Na', 'CL-': 'Cl', 'K+': 'K', 'CA+': 'Ca', 'Na+': 'Na', 'Cl-': 'Cl',
 }
 

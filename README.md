@@ -1,6 +1,6 @@
 # Molecule Studio
 
-Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
+Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Proteins, DNA, RNA, lipids and detergents each get their own colours, and a membrane protein is drawn level in its membrane, with the membrane's faces as phantom lines and the lipids in front cut away. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
 
 **Live: https://gil336699.github.io/molecule-studio/**
 
@@ -13,6 +13,12 @@ Draw any molecule from the Protein Data Bank as a technical illustration in your
 ![HDAC8 (1T64) facing its inhibitor, with the zinc ligands Asp178, His180 and Asp267 and Tyr306 called out and the rest muted](docs/callouts.png)
 
 *HDAC8 (1T64) facing trichostatin A. Notes name the residues that hold the active-site zinc (Asp178, His180, Asp267) and Tyr306; dashed leaders go to residues covered by others, and the rest of the molecule is muted.*
+
+| Membrane planes, from an OPM file | Cutaway of a simulated bilayer |
+| --- | --- |
+| ![Bacteriorhodopsin (1C3W) as oriented by OPM, with its membrane's faces as phantom lines labelled outside and inside, 30.0 Å apart](docs/membrane-planes.png) | ![The M3 muscarinic receptor in a DPPC bilayer from MemProtMD, with the lipids in front of the protein cut away](docs/membrane-cutaway.png) |
+
+*Left: bacteriorhodopsin (1C3W) with its archaeal lipids, as [OPM](https://opm.phar.umich.edu/) places it in the membrane; the phantom lines mark the hydrocarbon core. Right: the M3 muscarinic acetylcholine receptor (from 4U14) in a DPPC bilayer, from [MemProtMD](https://memprotmd.bioch.ox.ac.uk/)'s simulations; the lipids in front of the protein are cut away.*
 
 ## Run
 
@@ -105,13 +111,24 @@ A highlight without a callout is named in the legend. The callouts follow techni
 - **Face** turns the molecule so the residue's middle faces you, and names the view after the callout ("Facing catalytic Tyr306").
 - **The drawing set** draws no callouts: its legend names every highlighted residue instead. A legend too long for the top-right view moves to a band under the four views, and the Sheet tab says when that leaves the views small.
 
+### Membranes, lipids and nucleic acids
+
+- **Lipids and detergents** are a part of their own, pale yellow by default, with their own colour, switch and legend row. They are known by their Chemical Component Dictionary codes (each one checked against the dictionary): phospholipids, sphingosine, sterols, fatty acids, monoolein, glycolipids, archaeal lipids and the alkanes built where only a tail is seen, and the detergents used to purify membrane proteins. A drug a structure was solved with stays a ligand.
+- **OPM files.** [Orientations of Proteins in Membranes](https://opm.phar.umich.edu/) places a protein in the membrane and marks the hydrocarbon core's two faces with dummy atoms (DUM): N on the inner side, O on the outer. The app draws no dummy atoms; it turns the views so the membrane is level with its outer side up, and draws the faces.
+- **Simulation files.** A bilayer is found from its lipids' phosphates (one per lipid; PO4 beads in Martini), at any tilt: the lipids' own direction gives the membrane's normal, and two flat sheets must each hold a quarter of the lipids or more. The planes are then the phosphate sheets, without sides, since a simulation box has no inside.
+- **Membrane planes** (Sheet › On the drawing) are drawn as phantom lines: type 05 of [ISO 128-2](https://standards.iteh.ai/catalog/standards/iso/ed38e2d0-844f-4eb5-97a9-8770b7a9acd6/iso-128-2-2022), long-dashed double-dotted (long dash 24 line widths, gaps 3, dots 1), which ISO 128-24 gives for outlines of adjacent parts. They are labelled OUTSIDE and INSIDE when the file says which is which. Their distance is dimensioned left of the molecule. They are drawn when the membrane is level in the view (within 8°), as in Front and Side; seen at a slant a plane is not a line. They are on their own Membrane layer in SVG exports.
+- **Bilayer cutaway** (Molecule › Parts), for a protein in a bilayer found from its lipids: the lipids whose middle is nearer you than the protein's middle are taken away, whole, so the protein shows in its membrane. It is a cutaway rather than a section: whole molecules go, so there are no cut faces. The cut is made on the graphics card for each view, so it turns with the molecule as you drag. Dimensions, callouts and the crop measure what is left.
+- **Simulation programs' names.** Four-letter residue names (POPC, CHL1) are read whole. Water, ions and lipids as CHARMM, Martini and AMBER name them are sorted on ATOM records; on HETATM records the dictionary's meaning stands (CLA is chloride in CHARMM and chlorophyll a in the PDB). Ions in a simulation's water start hidden with the water. A blank chain takes its segment ID. GROMACS's made-up titles and trjconv's time stamps are left out of the title block.
+- **Coarse-grained models** (Martini), known by amino acids without alpha carbons or lipids of few beads, are drawn as beads 2.35 Å in radius, half the Lennard-Jones size of a regular bead.
+- **DNA and RNA.** A modified nucleotide is judged by its sugar, so it stays in its strand. Strands named by their sequence ("DNA (5'-D(*CP*GP*...)-3')") are called DNA or RNA, and strands of the same name are told apart by their chains.
+
 ### Files
 
 | Format | What it holds |
 | --- | --- |
 | PNG | The framed drawing, with its resolution in a pHYs chunk so layout programs place it at its size. |
 | TIFF | The same, compressed without loss (Deflate with the horizontal predictor), RGB, or RGBA for cut-outs, with its resolution. |
-| SVG | Each kind of mark (dimensions, callouts, scale bar, legend, view titles, title block) as vector lines and text on its own Inkscape, Illustrator or Affinity layer, over the molecule picture. Dashed leaders use `stroke-dasharray` and label halos use `paint-order`. Prints carry their size in mm or in. |
+| SVG | Each kind of mark (dimensions, membrane planes, callouts, scale bar, legend, view titles, title block) as vector lines and text on its own Inkscape, Illustrator or Affinity layer, over the molecule picture. Dashed leaders use `stroke-dasharray` and label halos use `paint-order`. Prints carry their size in mm or in. |
 | SVG, molecule in layers | The molecule as four pictures on their own layers: flat colour, shadow (black, its opacity the darkening), depth fade and lines. Stacked with normal blending they give the drawing back: on average within 0.24 of a level in 255, measured on 1T64. |
 | Project (`.molecule.json`) | The molecule (by sample, PDB ID, or the file itself), every look, sheet and export setting, and the view. Old project files open with today's defaults for anything new. Bad values are dropped, and a file that can't be opened says why. |
 
@@ -130,7 +147,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | Tab | Section | Controls |
 | --- | --- | --- |
 | Molecule | Molecule | Samples, PDB ID and Fetch, Open a file |
-| | Parts | A row per molecule (or per chain): show, colour, name. Ligands, ions, water and hydrogens |
+| | Parts | A row per molecule (or per chain): show, colour, name. Ligands, lipids or detergents, ions, water and hydrogens; Bilayer cutaway, for a protein in a simulated bilayer |
 | | Colours | By molecule, chain, one colour or element; single hue; reset colours |
 | | Biological assembly | The atoms as written, or an assembly the file defines, such as a 60-copy virus shell |
 | | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
@@ -140,7 +157,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | | Colour | Strength, carbon, fade toward the back, ink colour, background colour |
 | Sheet | Export for | Paper figure, abstract or slide, design asset, drawing sheet; size; Export; Save project |
 | | Layout | One view or the drawing set (top, front, right side and axonometric in third-angle projection, at one scale) |
-| | On the drawing | Dimensions, scale bar, legend, title block; lengths in Å or nm |
+| | On the drawing | Dimensions, membrane planes, scale bar, legend, title block; lengths in Å or nm |
 | | Size and file | Format; frame (fit molecule, fixed size, whole view); width and unit (mm, in, px); height; resolution; lettering in pt; scale; line weight (as on screen, or 0.10 to 0.35 mm); no background; molecule in layers |
 
 ## Keyboard shortcuts
@@ -168,7 +185,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 
 ## How it works
 
-- **Reading files.** A Web Worker reads PDB and mmCIF files (gzipped or not) into flat typed arrays. It keeps the first model, and keeps one alternate location of each residue. Residues are counted by chain, number, insertion code and name. Each atom is sorted into protein, nucleic acid, ligand, ion or water; modified residues such as phosphoserine count as part of their chain. Biological assemblies are built from the file's operators.
+- **Reading files.** A Web Worker reads PDB and mmCIF files (gzipped or not) into flat typed arrays. It keeps the first model, and keeps one alternate location of each residue. Residues are counted by chain, number, insertion code and name. Each atom is sorted into protein, nucleic acid, ligand, ion, water or lipid; modified residues such as phosphoserine count as part of their chain. A membrane comes from OPM's dummy atoms or from a bilayer of lipids (above). Biological assemblies are built from the file's operators.
 - **Drawing.** three.js draws every atom as a sphere impostor into a float G-buffer (depth, atom, normal), at twice the screen's resolution or more. Then three passes:
   - **Shadows.** Goodsell's cone shadows are sampled over the 316-point grid Illustrate uses.
   - **Lines.**
@@ -211,6 +228,13 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
   - Leaders are not routed round each other: many callouts to residues close together can fan out from nearly one point, and leaders to the right-hand column cross the height dimension. ISO 128-22 asks that leaders not cross other leaders or dimension values, so check a crowded figure, or turn the dimensions off.
   - In an assembly every copy of a residue is coloured, but each highlight has one callout, to the nearest copy in view.
   - Callouts are drawn on single views only.
+- **Membranes.**
+  - Entries fetched by PDB ID carry no membrane: the PDB doesn't record one. Open the entry's file from OPM to draw its planes.
+  - A bilayer is found only when it is flat, as in a simulation box; a curved membrane, a vesicle or a detergent micelle is not one. The few lipids bound in a crystal structure are drawn, but make no membrane and no cutaway.
+  - The planes are drawn only where the membrane is level in the view: not in the Top and Axonometric views, and not in a biological assembly, whose copies turn by their own operators.
+  - AMBER's Lipid21 writes a lipid as a head residue between two tail residues, so the cutaway takes each piece by its own middle, and a head can stay while its tails go.
+  - Coarse-grained beads are all drawn at a regular Martini bead's size. Martini 3's small and tiny beads (0.41 and 0.34 nm, in rings and cholesterol) are smaller, so those parts look too big; a PDB file doesn't say which bead is which.
+  - Lipid names in the legend are the file's own: MemProtMD's atomistic files cut DPPC to DPP.
 - **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop, including the dashed leaders and label halos.
 
 ## Development
@@ -224,10 +248,10 @@ npm run build      # type-check and build into dist/
 
 | Folder | Holds |
 | --- | --- |
-| `src/molecule/` | Reading PDB and mmCIF, the structure, appearance (colours, radii, the draw list), highlighted residues, principal axes |
+| `src/molecule/` | Reading PDB and mmCIF, the structure and what kind each atom is, membranes (from OPM's dummy atoms or a bilayer's lipids), appearance (colours, radii, the draw list, the cutaway), highlighted residues, principal axes |
 | `src/illustrate/` | Recipes: the look's settings and the style presets |
 | `src/render/` | The WebGL engine and its shaders |
-| `src/lib/` | File formats (PNG, TIFF, SVG, project), units, marks, callouts, the sheet plan and overlay, the drawing set, export uses |
+| `src/lib/` | File formats (PNG, TIFF, SVG, project), units, marks, membrane planes, callouts, the sheet plan and overlay, the drawing set, export uses |
 | `src/worker/` | The file-reading worker and its messages |
 | `src/app/` | Samples, fetching from RCSB, descriptions of molecules for the panel and hover |
 | `src/components/` | The interface |

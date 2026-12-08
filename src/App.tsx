@@ -90,7 +90,7 @@ export default function App() {
   const structure = doc?.structure ?? null
   const info = doc?.info ?? null
   const geometryKey = doc
-    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.section, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
+    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.cutaway, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
     : ''
   const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, emphasis) : null), [doc, appearance, emphasis])
   // A membrane protein is drawn the way biologists do: the membrane level, its outer side up. An assembly's copies

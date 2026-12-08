@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.0 2026-12-08
+
+- **Membrane proteins, drawn in their membrane.**
+  - **Lipids and detergents are their own part**, pale yellow by default, with their own colour, switch and legend row ("Lipids LI1, SQU", "Detergents BNG"). Before, they were ligands, coloured like the drug a structure was solved with.
+  - **OPM files mark the membrane.** A file from Orientations of Proteins in Membranes opens with the membrane level and its outer side up. The membrane's two faces are drawn as phantom lines labelled OUTSIDE and INSIDE, with the core's thickness dimensioned (30.0 Å in OPM's file of bacteriorhodopsin, 1C3W). OPM's dummy atoms are no longer drawn as atoms.
+  - **Simulation files find their bilayer** from the lipids' phosphates, at any tilt, and turn it level: "The lipids form a bilayer, 39.8 Å between its phosphate sheets."
+  - **Bilayer cutaway.** A protein in a simulated bilayer opens with the lipids in front of its middle cut away, as in a cutaway drawing, so the protein shows in its membrane. The cut turns with the view as you drag. Molecule › Bilayer cutaway turns it off.
+  - **Membrane planes** (Sheet › On the drawing) turns the planes off. They are drawn when the membrane is level, as in the Front and Side views and the drawing set, and are on their own layer in SVG exports.
+- **Simulation files read as they were written.**
+  - Four-letter residue names (POPC, DPPC, CHL1) are read whole, and a blank chain takes its segment ID or a name for what it holds ("Protein").
+  - Water, ions and lipids as CHARMM, Martini and AMBER name them (TIP3, W, SOD, CLA, POPC, PA/PC/OL) are sorted correctly. On HETATM records the dictionary's meanings stand (CLA is chlorophyll a there), and a residue with an amino acid's backbone or a nucleotide's sugar keeps its chain whatever its name.
+  - The ions in a simulation's water start hidden with the water, and the status says how many.
+  - **Coarse-grained models** (Martini) are drawn as beads 2.35 Å in radius, and the status says so.
+  - GROMACS's made-up titles ("GROningen MAchine for Chemical Simulation") and trjconv's time stamps are left out of the title block.
+- **DNA and RNA.** Modified nucleotides are judged by their sugar, so they stay in their strand. Strands named by their sequence are called DNA or RNA, and two strands of the same name are told apart by their chains ("DNA, chain I").
+- PDB titles' resolutions read in ångström: "at 1.55 Å resolution", not "at 1.55 a resolution".
+- "Skipped 1 atom line", not "1 atom lines".
+
 ## 0.2.0 2026-12-08
 
 - **Point out residues.** Molecule › Highlights draws chosen residues in a strong colour of their own.

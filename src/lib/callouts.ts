@@ -48,7 +48,7 @@ export function calloutAnchors(s: Structure, list: DrawList, rotation: readonly 
     vz[i] = r2[0] * px + r2[1] * py + r2[2] * pz
   }
   const of = highlightOfAtoms(s, highlights)
-  // Lipids the section cuts away cover nothing.
+  // Lipids the cutaway takes away cover nothing.
   const cut = cutAway(list, rotation)
   const anchors: Anchor[] = []
   shown.forEach(({ h, k }, order) => {

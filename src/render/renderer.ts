@@ -49,7 +49,7 @@ export class MoleculeRenderer {
   private camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100)
   private mesh: THREE.Mesh | null = null
   private atomMaterial: THREE.RawShaderMaterial
-  /** The same, with the section's cut (see atomVertex). */
+  /** The same, with the cutaway (see atomVertex). */
   private cutMaterial: THREE.RawShaderMaterial
   private shadowMaterial: THREE.RawShaderMaterial
   private composeMaterial: THREE.RawShaderMaterial

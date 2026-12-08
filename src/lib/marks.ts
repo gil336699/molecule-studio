@@ -36,20 +36,20 @@ export function rotationRows(q: readonly [number, number, number, number]): numb
   ]
 }
 
-/** Spheres to draw, with the section that may cut some away (see `cutAway`). */
+/** Spheres to draw, with the cutaway that may take some away (see `cutAway`). */
 export interface Spheres {
   position: Float32Array
   radius: Float32Array
   count: number
-  /** Per sphere: the middle of its cut group (a lipid) and 1 if the section may cut it, else 0. */
+  /** Per sphere: the middle of its cut group (a lipid) and 1 if the cutaway may take it, else 0. */
   cut?: Float32Array
-  /** The point the section plane passes through, facing the viewer: the protein's middle. */
+  /** The point the cutaway's plane passes through, facing the viewer: the protein's middle. */
   cutCenter?: [number, number, number]
 }
 
 /**
- * The spheres a view's section cuts away: those of lipids whose middle is nearer the viewer than the protein's
- * middle. Null when there is no section. The renderer makes the same cut on the graphics card (ATOM_VERTEX).
+ * The spheres a view's cutaway takes away: those of lipids whose middle is nearer the viewer than the protein's
+ * middle. Null when there is no cutaway. The renderer makes the same cut on the graphics card (ATOM_VERTEX).
  */
 export function cutAway(l: Spheres, rotation: readonly [number, number, number, number]): Uint8Array | null {
   if (!l.cut || !l.cutCenter) return null
@@ -63,7 +63,7 @@ export function cutAway(l: Spheres, rotation: readonly [number, number, number, 
   return out
 }
 
-/** The box of what a view draws: its section's cut spheres left out. */
+/** The box of what a view draws: the spheres its cutaway takes away left out. */
 export function drawnBox(l: Spheres, rotation: readonly [number, number, number, number]): Box {
   return viewBox(l.position, l.radius, l.count, rotation, cutAway(l, rotation))
 }

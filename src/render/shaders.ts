@@ -8,7 +8,7 @@
 //    residue outlines, or the drawing lines of gil336699.github.io's 3D viewer (depth steps and folds).
 
 /**
- * The atoms' vertex shader. With `cut`, a section cuts away lipids: aCut holds each sphere's lipid middle and 1 (0
+ * The atoms' vertex shader. With `cut`, a cutaway takes away lipids: aCut holds each sphere's lipid middle and 1 (0
  * for spheres it never cuts), and a lipid whose middle is nearer the viewer than uCutCenter (the protein's middle)
  * is moved off the picture, from every pass at once. cutAway in lib/marks makes the same test for the marks.
  */

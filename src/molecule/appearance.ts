@@ -35,10 +35,10 @@ export interface Appearance {
   showIons: boolean
   showLipids: boolean
   /**
-   * For a protein in a bilayer: cut away the lipids in front of the protein's middle, as a section through a
-   * building, so the protein shows in its membrane. The cut faces the viewer and turns with the view.
+   * For a protein in a bilayer: take away the lipids in front of the protein's middle, as a cutaway drawing does, so
+   * the protein shows in its membrane. Whole lipids go, so there are no cut faces; the cut turns with the view.
    */
-  section: boolean
+  cutaway: boolean
   /** Chains left out of the picture, by id. */
   hiddenChains: string[]
   /** Biological assembly to build, or '' for the atoms as written in the file. */
@@ -66,7 +66,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   showLigands: true,
   showIons: true,
   showLipids: true,
-  section: true,
+  cutaway: true,
   hiddenChains: [],
   assembly: '',
   radiusScale: 1,
@@ -135,9 +135,9 @@ export interface DrawList {
   subunits: [number, number][]
   /** The membrane, moved with the spheres to centre on them; null in an assembly, whose copies are turned. */
   membrane: Membrane | null
-  /** The section (see `Appearance.section` and `cutAway` in lib/marks): per sphere, its lipid's middle and 1, or 0s. */
+  /** The cutaway (see `Appearance.cutaway` and `cutAway` in lib/marks): per sphere, its lipid's middle and 1, or 0s. */
   cut?: Float32Array
-  /** The protein's middle, which the section plane passes through. */
+  /** The protein's middle, which the cutaway's plane passes through. */
   cutCenter?: [number, number, number]
 }
 
@@ -296,15 +296,15 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     if (d > extent) extent = d
   }
   const membrane = s.membrane && !asm ? { ...s.membrane, center: [0, 1, 2].map((k) => s.membrane!.center[k] - center[k]) as [number, number, number] } : null
-  const section = a.section && s.membrane?.planes === 'phosphate' ? sectionOf(s, position, atom, copy, count) : null
-  return { count, position, radius, color, subunit, residue, atom, copy, center, extent, subunits, membrane, ...section }
+  const cutaway = a.cutaway && s.membrane?.planes === 'phosphate' ? cutawayOf(s, position, atom, copy, count) : null
+  return { count, position, radius, color, subunit, residue, atom, copy, center, extent, subunits, membrane, ...cutaway }
 }
 
 /**
- * The section for a protein in a bilayer: each lipid sphere gets its lipid's middle (one lipid in one assembly copy),
+ * The cutaway for a protein in a bilayer: each lipid sphere gets its lipid's middle (one lipid in one assembly copy),
  * and the plane passes through the protein's middle. Null without both lipids and a polymer.
  */
-function sectionOf(s: Structure, position: Float32Array, atom: Uint32Array, copy: Uint16Array, count: number): { cut: Float32Array; cutCenter: [number, number, number] } | null {
+function cutawayOf(s: Structure, position: Float32Array, atom: Uint32Array, copy: Uint16Array, count: number): { cut: Float32Array; cutCenter: [number, number, number] } | null {
   const sums = new Map<number, number[]>()
   const middle = [0, 0, 0, 0]
   for (let i = 0; i < count; i++) {

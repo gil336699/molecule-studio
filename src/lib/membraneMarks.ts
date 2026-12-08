@@ -1,7 +1,8 @@
-// The membrane on the drawing: its two planes as phantom lines (ISO 128-20 line type 05.1, long dash and two dots,
-// the line for adjacent parts), labelled Outside and Inside when the file says which side is which, with the
-// distance between them dimensioned as the molecule's own size is. Drawn when the membrane is level and seen
-// edge-on, as in the Front and Side views; seen at a slant, a plane is not a line.
+// The membrane on the drawing: its two planes as phantom lines, labelled Outside and Inside when the file says which
+// side is which, with the distance between them dimensioned as the molecule's own size is. The line is ISO 128-2:2020
+// type 05, long-dashed double-dotted (long dash 24d, gaps 3d, dots of d); ISO 128-24 gives it, as 05.1, for outlines
+// of adjacent parts. Drawn when the membrane is level and seen edge-on, as in the Front and Side views; seen at a
+// slant, a plane is not a line.
 import type { Membrane } from '../molecule/membrane'
 import { MARK_STYLE, rotationRows, type Box } from './marks'
 import { SHEET, type Item } from './scene'

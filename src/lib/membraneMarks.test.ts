@@ -1,5 +1,5 @@
-// The membrane on the drawing and the section through a bilayer: the planes a view sees level, how they are drawn,
-// the room a crop keeps for them, and the lipids a section cuts away (from the box, the callouts and the set).
+// The membrane on the drawing and the cutaway of a bilayer: the planes a view sees level, how they are drawn,
+// the room a crop keeps for them, and the lipids a cutaway takes away (from the box, the callouts and the set).
 import { describe, expect, it } from 'vitest'
 import { buildDrawList, DEFAULT_APPEARANCE } from '../molecule/appearance'
 import type { Membrane } from '../molecule/membrane'
@@ -129,7 +129,7 @@ function spheres(z: number): Spheres {
   }
 }
 
-describe('the section’s cut', () => {
+describe('the cutaway', () => {
   it('takes away whole lipids in front of the protein’s middle, never the protein', () => {
     expect([...cutAway(spheres(10), FRONT)!]).toEqual([0, 1, 1])
     expect([...cutAway(spheres(-10), FRONT)!]).toEqual([0, 0, 0])
@@ -157,7 +157,7 @@ function line(serial: number, name: string, res: string, chain: string, seq: num
 
 /**
  * A simulation file: a glycine at the origin in a bilayer level across y (phosphates 38 Å apart), and one lipid's
- * tail right in front of the glycine, which covers it unless the section takes it away.
+ * tail right in front of the glycine, which covers it unless the cutaway takes it away.
  */
 function membraneProtein() {
   const lines = [line(1, 'CA', 'GLY', 'A', 1, [0, 0, 0])]
@@ -174,7 +174,7 @@ function membraneProtein() {
   return parsePdb(lines.join('\n'), 'TEST')
 }
 
-describe('a section through a bilayer', () => {
+describe('a cutaway of a bilayer', () => {
   const s = membraneProtein()
 
   it('is made for a bilayer found from its lipids, with each lipid cut whole', () => {
@@ -194,14 +194,14 @@ describe('a section through a bilayer', () => {
   })
 
   it('is not made when the switch is off, or for OPM’s marked core, which has no lipids to cut', () => {
-    expect(buildDrawList(s, { ...DEFAULT_APPEARANCE, section: false }).cut).toBeUndefined()
+    expect(buildDrawList(s, { ...DEFAULT_APPEARANCE, cutaway: false }).cut).toBeUndefined()
     const core = { ...s, membrane: { ...s.membrane!, planes: 'core' as const } }
     expect(buildDrawList(core, DEFAULT_APPEARANCE).cut).toBeUndefined()
   })
 
   it('uncovers what the cut lipids hid from a callout', () => {
     const gly = { chain: 'A', resSeq: 1, insCode: '', label: '', hue: 2, callout: true }
-    expect(calloutAnchors(s, buildDrawList(s, { ...DEFAULT_APPEARANCE, section: false }), FRONT, [gly])[0].hidden).toBe(true)
+    expect(calloutAnchors(s, buildDrawList(s, { ...DEFAULT_APPEARANCE, cutaway: false }), FRONT, [gly])[0].hidden).toBe(true)
     expect(calloutAnchors(s, buildDrawList(s, DEFAULT_APPEARANCE), FRONT, [gly])[0].hidden).toBe(false)
   })
 

@@ -92,6 +92,40 @@ describe('names simulation programs write', () => {
     expect(s.solventIons).toBe(2)
   })
 
+  it('give way to an amino acid’s backbone or a nucleotide’s sugar, whose dictionary codes they share', () => {
+    const s = parsePdb(
+      [
+        ...alanine(),
+        // Dehydroalanine in a peptide (DHA is a Lipid21 tail too), and thymidine 3'-phosphate (T3P is also a water).
+        line('ATOM', 4, 'N', 'DHA', 'A', 2, [3.5, 1.5, 0], 'N'),
+        line('ATOM', 5, 'CA', 'DHA', 'A', 2, [4.8, 1.8, 0], 'C'),
+        line('ATOM', 6, 'C', 'DHA', 'A', 2, [5.5, 3.1, 0], 'C'),
+        line('ATOM', 7, "C1'", 'T3P', 'B', 1, [20, 0, 0], 'C'),
+        line('ATOM', 8, 'N1', 'T3P', 'B', 1, [21.4, 0, 0], 'N'),
+        // A Lipid21 lauroyl tail, written LAL.
+        line('ATOM', 9, 'C12', 'LAL', ' ', 5, [30, 0, 0], 'C'),
+      ].join('\n'),
+    )
+    expect(kindOfResidue(s, 'DHA')).toEqual([KIND.protein])
+    expect(kindOfResidue(s, 'T3P')).toEqual([KIND.nucleic])
+    expect(kindOfResidue(s, 'LAL')).toEqual([KIND.lipid])
+  })
+
+  it('include the dictionary’s POPC, DOPS and alkanes, and CHARMM’s barium', () => {
+    const s = parsePdb(
+      [
+        ...alanine(),
+        line('HETATM', 4, 'P', 'LBN', 'A', 401, [10, 0, 0], 'P'),
+        line('HETATM', 5, 'P', '17F', 'A', 402, [20, 0, 0], 'P'),
+        line('HETATM', 6, 'C1', 'TRD', 'A', 403, [30, 0, 0], 'C'),
+        line('ATOM', 7, 'BAR', 'BAR', ' ', 1, [40, 0, 0]),
+      ].join('\n'),
+    )
+    for (const r of ['LBN', '17F', 'TRD']) expect(kindOfResidue(s, r)).toEqual([KIND.lipid])
+    expect(kindOfResidue(s, 'BAR')).toEqual([KIND.ion])
+    expect(s.elements[s.element[6]]).toBe('Ba')
+  })
+
   it('read Martini water W as water, but tungsten W as an ion', () => {
     const s = parsePdb([...alanine(), line('ATOM', 4, 'W', 'W', ' ', 7, [10, 0, 0]), line('HETATM', 5, 'W', 'W', 'A', 601, [20, 0, 0], 'W')].join('\n'))
     expect(s.kind[3]).toBe(KIND.water)
