@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { buildDrawList, DEFAULT_APPEARANCE, type Appearance } from './molecule/appearance'
 import { faceRotation, principalAxes, viewRotation } from './molecule/axes'
+import { membraneAxes } from './molecule/membrane'
 import { KIND, type Structure } from './molecule/structure'
 import { DEFAULT_EMPHASIS, highlightFor, highlightLabel, highlightOfAtoms, residueKey, type Emphasis } from './molecule/highlight'
 import { calloutAnchors } from './lib/callouts'
@@ -89,10 +90,16 @@ export default function App() {
   const structure = doc?.structure ?? null
   const info = doc?.info ?? null
   const geometryKey = doc
-    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
+    ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
     : ''
   const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, emphasis) : null), [doc, appearance, emphasis])
-  const axes = useMemo(() => (list && list.count ? principalAxes(list.position, list.count) : null), [list])
+  // A membrane protein is drawn the way biologists do: the membrane level, its outer side up. An assembly's copies
+  // are turned by its operators, so they keep the molecule's own axes.
+  const membrane = structure?.membrane && !appearance.assembly ? structure.membrane : null
+  const axes = useMemo(
+    () => (list && list.count ? (membrane ? membraneAxes(membrane, list.position, list.count) : principalAxes(list.position, list.count)) : null),
+    [list, membrane],
+  )
   const legend = useMemo(() => {
     if (!doc) return []
     // A drawing set draws no callouts, so its legend names every highlighted residue.
@@ -262,6 +269,8 @@ export default function App() {
           hiddenChains: [],
           hueOverrides: {},
           assembly: sample?.assembly && s.assemblies.some((x) => x.id === sample.assembly) ? sample.assembly : '',
+          // A simulation's salt is part of its water: it starts hidden with it.
+          showIons: !s.solventIons,
         },
       )
       if (keep?.recipe) {
@@ -276,7 +285,8 @@ export default function App() {
       setFaced(0)
       setPickingResidues(false)
       setDirty(false)
-      const extra = [...s.warnings, ...s.notes].map((m) => ` ${m}`).join('')
+      const solvent = s.solventIons && !keep?.appearance ? [`The ${s.solventIons.toLocaleString('en-US')} ions in the simulation’s water are hidden with it.`] : []
+      const extra = [...s.warnings, ...s.notes, ...solvent].map((m) => ` ${m}`).join('')
       setStatus({
         text: `Opened ${s.id || name}: ${s.atomCount.toLocaleString()} atoms in ${mol.chains.length} chain${mol.chains.length === 1 ? '' : 's'}.${extra}`,
         tone: s.warnings.length ? 'warn' : 'info',
@@ -800,7 +810,14 @@ export default function App() {
                 <span className="model-k">{sheet.layout === 'set' ? '1–4' : VIEW_NUMBER[viewName]}</span>
                 <span>{viewTitle}</span>
               </div>
-              <div className="model-size" data-tip="Length, width and depth of what is drawn, along the molecule’s own axes.">
+              <div
+                className="model-size"
+                data-tip={
+                  membrane
+                    ? 'Size of what is drawn: along the membrane, across it (through its thickness), and into the page.'
+                    : 'Length, width and depth of what is drawn, along the molecule’s own axes.'
+                }
+              >
                 {size3 ? `${size3.map((v) => v.toFixed(0)).join(' × ')} Å` : '–'}
               </div>
               <div className="model-controls">

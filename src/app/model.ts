@@ -3,7 +3,7 @@
 import { groupHue, hsvToRgb, type Appearance, type DrawList } from '../molecule/appearance'
 import { HIGHLIGHT_SATURATION, highlightLabel, MUTED, type Emphasis } from '../molecule/highlight'
 import { tidyName } from '../molecule/pdb'
-import { KIND, type Structure } from '../molecule/structure'
+import { DETERGENTS, KIND, KIND_NAMES, type Structure } from '../molecule/structure'
 
 export interface ChainInfo {
   index: number
@@ -12,7 +12,7 @@ export interface ChainInfo {
   /** Protein or nucleic acid atoms: a chain without them is only ligands, ions or water. */
   polymer: number
   atoms: number
-  /** Atoms per kind (protein, nucleic acid, ligand, ion, water). */
+  /** Atoms per kind (protein, nucleic acid, ligand, ion, water, lipid). */
   kinds: number[]
   /** Hydrogen atoms per kind. */
   hydrogens: number[]
@@ -24,6 +24,8 @@ export interface MoleculeInfo {
   /** Molecules (entities) with polymer chains, in file order, with their chains. */
   entities: { index: number; name: string; chains: ChainInfo[] }[]
   ligands: string[]
+  /** Lipid and detergent codes. */
+  lipids: string[]
   ions: string[]
   water: number
   hydrogens: number
@@ -32,9 +34,11 @@ export interface MoleculeInfo {
 }
 
 export function describeMolecule(s: Structure): MoleculeInfo {
-  const chains: ChainInfo[] = s.chains.map((c, index) => ({ index, id: c.id, entity: c.entity, polymer: 0, atoms: 0, kinds: [0, 0, 0, 0, 0], hydrogens: [0, 0, 0, 0, 0] }))
-  const kinds = [0, 0, 0, 0, 0]
+  const zeros = () => KIND_NAMES.map(() => 0)
+  const chains: ChainInfo[] = s.chains.map((c, index) => ({ index, id: c.id, entity: c.entity, polymer: 0, atoms: 0, kinds: zeros(), hydrogens: zeros() }))
+  const kinds = zeros()
   const ligands = new Set<string>()
+  const lipids = new Set<string>()
   const ions = new Set<string>()
   let hydrogens = 0
   const hIndex = new Set(s.elements.flatMap((e, i) => (e === 'H' || e === 'D' ? [i] : [])))
@@ -46,6 +50,7 @@ export function describeMolecule(s: Structure): MoleculeInfo {
     kinds[k]++
     if (k === KIND.protein || k === KIND.nucleic) c.polymer++
     else if (k === KIND.ligand) ligands.add(s.resNames[s.resName[i]])
+    else if (k === KIND.lipid) lipids.add(s.resNames[s.resName[i]])
     // Ions by element symbol (Zn, Ca), not residue code: "CA" would read as an alpha carbon.
     else if (k === KIND.ion) ions.add(s.elements[s.element[i]])
     if (hIndex.has(s.element[i])) {
@@ -58,13 +63,29 @@ export function describeMolecule(s: Structure): MoleculeInfo {
     if (!c.polymer) continue
     let e = entities.find((x) => x.index === c.entity)
     if (!e) {
-      e = { index: c.entity, name: tidyName(s.entities[c.entity]?.name || `Chain ${c.id}`), chains: [] }
+      e = { index: c.entity, name: shortName(tidyName(s.entities[c.entity]?.name || `Chain ${c.id}`)), chains: [] }
       entities.push(e)
     }
     e.chains.push(c)
   }
+  // Two molecules with one name (the two strands of a DNA duplex, both "DNA") are told apart by their chains.
+  const uses = new Map<string, number>()
+  for (const e of entities) uses.set(e.name, (uses.get(e.name) ?? 0) + 1)
+  for (const e of entities) if (uses.get(e.name)! > 1) e.name = `${e.name}, chain${e.chains.length > 1 ? 's' : ''} ${chainList(e.chains.map((c) => c.id))}`
   const title = tidyName(s.title) || entities.map((e) => e.name).join(', ') || s.id
-  return { title, chains, entities, ligands: [...ligands].sort(), ions: [...ions].sort(), water: kinds[KIND.water], hydrogens, kinds }
+  return { title, chains, entities, ligands: [...ligands].sort(), lipids: [...lipids].sort(), ions: [...ions].sort(), water: kinds[KIND.water], hydrogens, kinds }
+}
+
+/**
+ * A nucleic acid named by its sequence, "DNA (5'-D(*CP*GP*CP*G)-3')" or "DNA (5'(ATCAATATCC…)3')", is named
+ * "DNA" or "RNA": a 147-base sequence can't sit in a legend. Other names are kept.
+ */
+export function shortName(name: string): string {
+  const m = /^(DNA|RNA)\b\s*\(?\s*5'/i.exec(name)
+  if (m) return m[1].toUpperCase()
+  const bare = /^5'-?\s*([DR])\s*\(/i.exec(name)
+  if (bare) return bare[1].toUpperCase() === 'D' ? 'DNA' : 'RNA'
+  return name
 }
 
 const hex = (rgb: [number, number, number]) => '#' + rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
@@ -139,6 +160,7 @@ function baseRows(s: Structure, info: MoleculeInfo, a: Appearance): LegendRow[] 
     }
   }
   if (a.showLigands && info.ligands.length) rows.push({ name: ligandRow(s, info.ligands), colors: [hueColor(a.ligandHue, a.saturation)] })
+  if (a.showLipids && info.lipids.length) rows.push({ name: lipidRow(s, info.lipids), colors: [hueColor(a.lipidHue, a.lipidSaturation)] })
   if (a.showIons && info.ions.length) rows.push({ name: `Ion${info.ions.length > 1 ? 's' : ''} ${listNames(info.ions)}`, colors: [hueColor(a.ionHue, 0.85)] })
   if (a.showWater && info.water) rows.push({ name: 'Water', colors: ['#b8cce6'] })
   return rows
@@ -177,6 +199,20 @@ function ligandRow(s: Structure, codes: string[]): string {
   return named.every(Boolean) && text.length <= 40 ? text : `Ligand${codes.length > 1 ? 's' : ''} ${listNames(codes)}`
 }
 
+/** "Lipids CLR, OLC", "Detergent LMT", or "Lipids and detergents" for a mix, with names when they are short. */
+function lipidRow(s: Structure, codes: string[]): string {
+  const named = codes.map((c) => {
+    const n = hetName(s, c)
+    return n && n.length <= 32 ? `${n} (${c})` : ''
+  })
+  const text = named.join(', ')
+  if (named.every(Boolean) && text.length <= 40) return text
+  const detergents = codes.filter((c) => DETERGENTS.has(c)).length
+  const plural = codes.length > 1 ? 's' : ''
+  const word = detergents === codes.length ? `Detergent${plural}` : detergents ? 'Lipids and detergents' : `Lipid${plural}`
+  return `${word} ${listNames(codes)}`
+}
+
 function listNames(names: string[]) {
   return names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', ')
 }
@@ -190,8 +226,9 @@ export function describeSphere(s: Structure, info: MoleculeInfo, list: DrawList,
   const atom = s.atomNames[s.atomName[i]]
   const kind = s.kind[i]
   const entity = info.entities.find((e) => e.index === chain.entity)
-  const het = kind === KIND.ligand || kind === KIND.ion ? hetName(s, res) : ''
-  const what = kind === KIND.ligand ? het || 'ligand' : kind === KIND.ion ? '' : kind === KIND.water ? 'water' : entity?.name ?? ''
+  const het = kind === KIND.ligand || kind === KIND.ion || kind === KIND.lipid ? hetName(s, res) : ''
+  const what =
+    kind === KIND.ligand ? het || 'ligand' : kind === KIND.lipid ? het || (DETERGENTS.has(res) ? 'detergent' : 'lipid') : kind === KIND.ion ? '' : kind === KIND.water ? 'water' : entity?.name ?? ''
   const copy = copies > 1 ? ` · copy ${list.copy[sphere] + 1} of ${copies}` : ''
   const ins = s.insCode[i] ? String.fromCharCode(s.insCode[i]) : ''
   // An ion is one atom named like its residue ("CA 389 CA" reads like an alpha carbon): name it instead.
@@ -221,7 +258,7 @@ export function countSpheres(s: Structure, info: MoleculeInfo, a: Appearance): n
   const asm = a.assembly ? s.assemblies.find((x) => x.id === a.assembly) : undefined
   const copies = new Map<string, number>()
   if (asm) for (const g of asm.groups) for (const c of g.chains) copies.set(c, (copies.get(c) ?? 0) + g.operators.length)
-  const shown = [true, true, a.showLigands, a.showIons, a.showWater]
+  const shown = [true, true, a.showLigands, a.showIons, a.showWater, a.showLipids]
   let total = 0
   for (const c of info.chains) {
     if (a.hiddenChains.includes(c.id)) continue

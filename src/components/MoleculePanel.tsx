@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { Appearance, ColorBy } from '../molecule/appearance'
 import { DEFAULT_HUES } from '../molecule/appearance'
-import type { Structure } from '../molecule/structure'
+import { DETERGENTS, type Structure } from '../molecule/structure'
 import { assemblyCopies, hueColor, partColor, type MoleculeInfo } from '../app/model'
 import { cleanPdbId, SAMPLES } from '../app/samples'
 import { Button, Check, Section, Seg } from './controls'
@@ -145,6 +145,24 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                     saturation={a.saturation}
                     onHue={(h) => {
                       update((x) => ({ ...x, ligandHue: h }))
+                      setPicking(null)
+                    }}
+                  />
+                )}
+                {info.lipids.length > 0 && (
+                  <PartRow
+                    name={info.lipids.every((c) => DETERGENTS.has(c)) ? 'Detergents' : 'Lipids'}
+                    sub={info.lipids.slice(0, 6).join(', ') + (info.lipids.length > 6 ? '…' : '')}
+                    shown={a.showLipids}
+                    color={hueColor(a.lipidHue, a.lipidSaturation)}
+                    swatch={a.colorBy !== 'element'}
+                    picking={picking === 'lipid'}
+                    onPick={() => setPicking(picking === 'lipid' ? null : 'lipid')}
+                    onToggle={(v) => update((x) => ({ ...x, showLipids: v }))}
+                    hue={a.lipidHue}
+                    saturation={a.lipidSaturation}
+                    onHue={(h) => {
+                      update((x) => ({ ...x, lipidHue: h }))
                       setPicking(null)
                     }}
                   />

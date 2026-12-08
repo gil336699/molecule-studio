@@ -1,9 +1,16 @@
 // The molecule the engine draws: flat typed arrays, one entry per atom, so a 500,000-atom file stays small
 // and can move between the worker and the page without copying.
+import { membraneFromHeads, type Membrane } from './membrane'
 
-export const KIND = { protein: 0, nucleic: 1, ligand: 2, ion: 3, water: 4 } as const
+export const KIND = { protein: 0, nucleic: 1, ligand: 2, ion: 3, water: 4, lipid: 5 } as const
 export type Kind = (typeof KIND)[keyof typeof KIND]
-export const KIND_NAMES = ['Protein', 'Nucleic acid', 'Ligand', 'Ion', 'Water'] as const
+export const KIND_NAMES = ['Protein', 'Nucleic acid', 'Ligand', 'Ion', 'Water', 'Lipid'] as const
+
+/**
+ * A Martini bead's radius in Å: half its Lennard-Jones size, 0.47 nm for the regular beads that stand for about
+ * four heavy atoms. Smaller ring beads (0.43 nm) are drawn the same.
+ */
+export const BEAD_RADIUS = 2.35
 
 /** One chain as written in the file, with the molecule (entity) it belongs to. */
 export interface Chain {
@@ -61,6 +68,15 @@ export interface Structure {
   notes: string[]
   /** Ligand and ion names by residue code, as the file gives them: "TSN" → "TRICHOSTATIN A". */
   hetNames: Record<string, string>
+  /** The membrane, when the file marks it (OPM) or its lipids form a bilayer. */
+  membrane: Membrane | null
+  /**
+   * A coarse-grained model (Martini): each bead stands for about four heavy atoms, and its "element" is only the
+   * first letter of a bead name.
+   */
+  coarse: boolean
+  /** Ions a simulation added to its water (named by its force field), which are hidden with the water. */
+  solventIons: number
 }
 
 /** A builder that grows typed arrays while a file is read. */
@@ -121,12 +137,20 @@ export class StructureBuilder {
   }
 
   /**
-   * The kind of every atom, residue by residue. ATOM records are protein or nucleic acid. A HETATM residue belongs
-   * to its chain when it is bonded into it (a peptide bond C-N, or a phosphodiester O3'-P, to the residue before or
-   * after) or when MODRES lists it: phosphoserine (SEP) in a file without MODRES lines is still protein. Any other
-   * HETATM residue is a ligand, an ion or water, even one named like a residue: a free glutamate is a ligand.
+   * The kind of every atom, residue by residue, and whether the model is coarse-grained.
+   *
+   * Two naming systems meet here. HETATM records come from the PDB, so their residue names are Chemical Component
+   * Dictionary codes. Simulation programs write every residue as ATOM, named by their force field; many of those
+   * names are other chemicals' codes (CLA is chlorophyll a, POP pyrophosphate, W tungsten), so they count only on
+   * ATOM records.
+   *
+   * ATOM records are protein or nucleic acid, decided by name, then by atoms: a sugar carbon C1' makes a modified
+   * nucleotide nucleic acid. A HETATM residue belongs to its chain when it is bonded into it (a peptide bond C-N,
+   * or a phosphodiester O3'-P, to the residue before or after) or when MODRES lists it: phosphoserine (SEP) in a
+   * file without MODRES lines is still protein. Any other HETATM residue is a lipid, a ligand, an ion or water,
+   * even one named like a residue: a free glutamate is a ligand.
    */
-  private kinds(residue: Int32Array, polymerHet: Set<string>): Uint8Array {
+  private kinds(residue: Int32Array, polymerHet: Set<string>): { kind: Uint8Array; coarse: boolean; solventIons: number } {
     const n = this.count
     const kind = new Uint8Array(n)
     const resNames = this.resNames.values
@@ -134,9 +158,11 @@ export class StructureBuilder {
     const names = this.atomNames.values
     const ids = (...v: string[]) => v.map((a) => names.indexOf(a)).filter((k) => k >= 0)
     const N = ids('N')
+    const CA = ids('CA')
     const C = ids('C')
     const P = ids('P')
     const O3 = ids("O3'", 'O3*')
+    const C1 = ids("C1'", 'C1*')
     const count = n ? residue[n - 1] + 1 : 0
     const start = new Int32Array(count + 1)
     for (let i = n - 1; i >= 0; i--) start[residue[i]] = i
@@ -156,19 +182,65 @@ export class StructureBuilder {
       }
       return -1
     }
+    const sugar = (r: number) => find(r, C1) >= 0
+    const backbone = (r: number) => find(r, N) >= 0 && find(r, CA) >= 0 && find(r, C) >= 0
+    let amino = 0
+    let withCA = 0
+    let lipidResidues = 0
+    let lipidAtoms = 0
+    let solventIons = 0
+    const hydrogen = new Set(['H', 'D'].map((e) => elements.indexOf(e)))
     for (let r = 0; r < count; r++) {
       const i0 = start[r]
       const res = resNames[this.resName[i0]]
+      const het = this.isHet[i0]
       let whole: Kind | -1 = -1
-      if (WATER.has(res)) whole = KIND.water
-      else if (!this.isHet[i0]) whole = classify(res, '', false)
-      else if (!this.nonPolymer[i0]) {
+      if (WATER.has(res) || (!het && MD_WATER.has(res))) whole = KIND.water
+      else if (LIPIDS.has(res) || DETERGENTS.has(res) || (!het && MD_LIPIDS.has(res))) whole = KIND.lipid
+      else if (!het) {
+        if (AMINO.has(res)) whole = KIND.protein
+        else if (NUCLEIC.has(res) || sugar(r)) whole = KIND.nucleic
+        else if (backbone(r)) whole = KIND.protein
+        else if (MD_IONS[res] || (res === 'ION' && MD_IONS[names[this.atomName[i0]]])) {
+          whole = KIND.ion
+          solventIons += start[r + 1] - i0
+          // Their element columns are often blank, and SOD would read as sulfur: name the element.
+          for (let i = i0; i < start[r + 1]; i++) this.element[i] = this.elements.index(MD_IONS[res] ?? MD_IONS[names[this.atomName[i]]] ?? 'X')
+        } else whole = linked(r) >= 0 ? linked(r) : KIND.protein
+      } else if (!this.nonPolymer[i0]) {
         whole = linked(r)
-        if (whole < 0 && polymerHet.has(res)) whole = NUCLEIC.has(res) ? KIND.nucleic : KIND.protein
+        if (whole < 0 && polymerHet.has(res)) whole = NUCLEIC.has(res) || sugar(r) ? KIND.nucleic : KIND.protein
+      }
+      if (AMINO.has(res)) {
+        amino++
+        if (find(r, CA) >= 0) withCA++
+      }
+      if (whole === KIND.lipid) {
+        lipidResidues++
+        for (let i = i0; i < start[r + 1]; i++) if (!hydrogen.has(this.element[i])) lipidAtoms++
       }
       for (let i = i0; i < start[r + 1]; i++) kind[i] = whole >= 0 ? whole : classify(res, elements[this.element[i]], true)
     }
-    return kind
+    // Coarse-grained: amino acids without alpha carbons, or lipids of a dozen beads (an atomistic one has 40 or more).
+    const coarse = amino > 0 ? withCA === 0 : lipidResidues > 0 && lipidAtoms / lipidResidues < 20
+    return { kind, coarse, solventIons }
+  }
+
+  /** One head atom per lipid (its phosphorus, or a Martini PO4 bead), for finding a bilayer. */
+  private lipidHeads(kind: Uint8Array, residue: Int32Array): [number, number, number][] {
+    const P = this.elements.values.indexOf('P')
+    const PO4 = this.atomNames.values.indexOf('PO4')
+    const heads: [number, number, number][] = []
+    let last = -1
+    for (let i = 0; i < this.count; i++) {
+      if (kind[i] !== KIND.lipid) continue
+      const head = this.atomName[i] === PO4 || (P >= 0 && this.element[i] === P)
+      if (head && residue[i] !== last) {
+        heads.push([this.x[i], this.y[i], this.z[i]])
+        last = residue[i]
+      }
+    }
+    return heads
   }
 
   finish(meta: {
@@ -183,6 +255,8 @@ export class StructureBuilder {
     warnings: string[]
     notes?: string[]
     hetNames?: Record<string, string>
+    /** A membrane the file marks (OPM's dummy atoms), which wins over one found from lipids. */
+    membrane?: Membrane | null
   }): Structure {
     const n = this.count
     const resNames = this.resNames.values
@@ -192,14 +266,33 @@ export class StructureBuilder {
       const same = this.chain[i] === this.chain[i - 1] && this.resSeq[i] === this.resSeq[i - 1] && this.insCode[i] === this.insCode[i - 1] && this.resName[i] === this.resName[i - 1]
       residue[i] = residue[i - 1] + (same ? 0 : 1)
     }
-    const kind = this.kinds(residue, meta.polymerHet)
+    const { kind, coarse, solventIons } = this.kinds(residue, meta.polymerHet)
+    const notes = (meta.notes ?? []).slice()
+    let membrane = meta.membrane ?? null
+    if (!membrane) {
+      membrane = membraneFromHeads(this.lipidHeads(kind, residue))
+      if (membrane) notes.push(`The lipids form a bilayer, ${(membrane.halfThickness * 2).toFixed(1)} Å between its phosphate sheets.`)
+    }
+    if (membrane) notes.push('The views are turned so the membrane is level' + (membrane.sided ? ', its outer side up.' : '.'))
+    if (coarse) notes.push(`This is a coarse-grained model: each bead stands for about four atoms and is drawn ${BEAD_RADIUS} Å in radius.`)
     const entities = meta.entities.slice()
-    const chains: Chain[] = this.chainIds.values.map((id) => {
+    // A chain with no id (simulation files often have none) is named for what it holds.
+    const blankName = (ci: number) => {
+      let protein = 0
+      let nucleic = 0
+      for (let i = 0; i < n; i++) {
+        if (this.chain[i] !== ci) continue
+        if (kind[i] === KIND.protein) protein++
+        else if (kind[i] === KIND.nucleic) nucleic++
+      }
+      return protein && nucleic ? 'Protein and nucleic acid' : nucleic ? 'Nucleic acid' : protein ? 'Protein' : 'Chain'
+    }
+    const chains: Chain[] = this.chainIds.values.map((id, ci) => {
       let entity = meta.entityOfChain.get(id)
       if (entity === undefined) {
         // Files without COMPND records: every chain is its own molecule.
         entity = entities.length
-        entities.push({ name: id.trim() ? `Chain ${id}` : 'Chain', kind: 'polymer' })
+        entities.push({ name: id.trim() ? `Chain ${id}` : blankName(ci), kind: 'polymer' })
       }
       return { id, entity }
     })
@@ -228,8 +321,11 @@ export class StructureBuilder {
       assemblies: meta.assemblies,
       modelCount: meta.modelCount,
       warnings: meta.warnings,
-      notes: meta.notes ?? [],
+      notes,
       hetNames: meta.hetNames ?? {},
+      membrane,
+      coarse,
+      solventIons,
     }
   }
 }
@@ -250,8 +346,55 @@ class Table {
 }
 
 const NUCLEIC = new Set('A C G U T I N DA DC DG DT DI DU DN'.split(' '))
+/** Amino acids, with the protonation states and caps simulation force fields name (HSD, HIE, ACE, NME). */
+const AMINO = new Set(
+  'ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR TRP TYR VAL SEC PYL MSE UNK HSD HSE HSP HID HIE HIP CYX ASH GLH LYN ACE NME NH2'.split(' '),
+)
 const WATER = new Set(['HOH', 'WAT', 'DOD', 'H2O', 'TIP', 'TIP3', 'SOL'])
+/** Water as simulation programs name it (W is Martini's four-water bead), on ATOM records only: W is also tungsten. */
+const MD_WATER = new Set('W WF PW SPC SPCE T3P T4P T5P TIP4 TIP5 OPC'.split(' '))
 const NOBLE = new Set(['HE', 'NE', 'AR', 'KR', 'XE'])
+
+/**
+ * Lipids by Chemical Component Dictionary code, each checked against the dictionary (RCSB, December 2026):
+ * phospholipids, sphingosine, sterols, fatty acids, monoacylglycerols (the lipid of lipidic cubic phase crystals),
+ * glycolipids, archaeal lipids, and the long alkanes built where a lipid's tail is all that can be seen.
+ */
+export const LIPIDS = new Set(
+  [
+    // Phosphatidylcholines, -ethanolamines, -glycerols, -serines, phosphatidic acid, cardiolipin, inositides.
+    'PC1 PCW POV PLC LPC MC3 PX4 6PL PEE PEF PEV 3PE PTY 8PE PGT PGV PGW LHG PSF P5S LPP CDL PIO',
+    // Sphingosine, cholesterol, cholesteryl hemisuccinate.
+    'SPH CLR Y01',
+    // Palmitic, myristic, oleic, stearic, lauric acid; monoolein; diacylglycerol and the thylakoid glycolipids.
+    'PLM MYR OLA STE DAO OLC OLB MPG DGA LMG DGD SQD',
+    // Archaeol and squalane (archaeal membranes); decane to hexadecane.
+    'LI1 SQU D10 UND D12 MYS R16',
+  ]
+    .join(' ')
+    .split(' '),
+)
+/** Detergents used to purify membrane proteins (maltosides, glucosides, LDAO, CHAPS, C8E4, SDS, LMNG, HEGA-10). */
+export const DETERGENTS = new Set('LMT DMU UMQ BNG BOG HTG LDA CPS C8E SDS LMN 2CV'.split(' '))
+/**
+ * Lipids as simulation force fields name them, on ATOM records only: CHARMM-GUI and Martini (POPC, CHL1, CHOL),
+ * AMBER Lipid21's split residues (PA, OL, PC), and the 3-letter cuts some programs write (DPP for DPPC).
+ */
+const MD_LIPIDS = new Set(
+  [
+    'POPC POPE POPG POPS POPA POPI DPPC DPPE DPPG DPPS DOPC DOPE DOPG DOPS DMPC DMPE DMPG DLPC DLPE DSPC DSPE DYPC',
+    'PLPC SOPC SDPC SAPC PAPC DAPC DUPC DIPC PVPC PVPE CHL1 CHOL ERG PSM SSM DPSM CER TOCL CDL1 CDL2 CARD PIP2 POP2 SAPI',
+    'PA PC OL PE PS PGR ST MY LA AR DHA CHL',
+    'DPP POP DOP DMP DLP DSP CHO',
+  ]
+    .join(' ')
+    .split(' '),
+)
+/** Ions as simulation programs name them, with their elements, on ATOM records only (SOD and CLA are other chemicals' codes). */
+const MD_IONS: Record<string, string> = {
+  SOD: 'Na', CLA: 'Cl', POT: 'K', CAL: 'Ca', CES: 'Cs', LIT: 'Li', RUB: 'Rb', ZN2: 'Zn',
+  NA: 'Na', CL: 'Cl', K: 'K', CA: 'Ca', MG: 'Mg', ZN: 'Zn', 'NA+': 'Na', 'CL-': 'Cl', 'K+': 'K', 'CA+': 'Ca', 'Na+': 'Na', 'Cl-': 'Cl',
+}
 
 /**
  * Sorts one atom into protein, nucleic acid, ligand, ion or water, the way illustrators group them. `het` means the

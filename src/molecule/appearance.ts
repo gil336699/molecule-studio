@@ -7,7 +7,7 @@
 // (saturation x 0.8). The HDAC8 in the plate measures (100, 124, 252) and (130, 156, 252), which this rule gives
 // within 3 levels.
 import { HIGHLIGHT_SATURATION, highlightOfAtoms, MUTED, type Emphasis } from './highlight'
-import { KIND, type Structure } from './structure'
+import { BEAD_RADIUS, KIND, type Structure } from './structure'
 
 export type ColorBy = 'molecule' | 'chain' | 'single' | 'element'
 
@@ -23,10 +23,16 @@ export interface Appearance {
   carbonSaturation: number
   ligandHue: number
   ionHue: number
+  lipidHue: number
+  /** Lipids are drawn paler than proteins, so a membrane stays behind the molecules it holds. */
+  lipidSaturation: number
+  /** Lipid carbon saturation, as a share of the lipid's: low values draw white tails under coloured heads. */
+  lipidCarbon: number
   showWater: boolean
   showHydrogen: boolean
   showLigands: boolean
   showIons: boolean
+  showLipids: boolean
   /** Chains left out of the picture, by id. */
   hiddenChains: string[]
   /** Biological assembly to build, or '' for the atoms as written in the file. */
@@ -46,10 +52,14 @@ export const DEFAULT_APPEARANCE: Appearance = {
   carbonSaturation: 0.8,
   ligandHue: 120,
   ionHue: 48,
+  lipidHue: 45,
+  lipidSaturation: 0.3,
+  lipidCarbon: 0.8,
   showWater: false,
   showHydrogen: false,
   showLigands: true,
   showIons: true,
+  showLipids: true,
   hiddenChains: [],
   assembly: '',
   radiusScale: 1,
@@ -150,6 +160,7 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     if (k === KIND.water && !a.showWater) continue
     if (k === KIND.ligand && !a.showLigands) continue
     if (k === KIND.ion && !a.showIons) continue
+    if (k === KIND.lipid && !a.showLipids) continue
     if (hIndex.has(s.element[i]) && !a.showHydrogen) continue
     keep[i] = 1
   }
@@ -188,6 +199,7 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     }
   })
   const ligand = { other: hsvToRgb(a.ligandHue, a.saturation, 1), carbon: hsvToRgb(a.ligandHue, a.saturation * a.carbonSaturation, 1) }
+  const lipid = { other: hsvToRgb(a.lipidHue, a.lipidSaturation, 1), carbon: hsvToRgb(a.lipidHue, a.lipidSaturation * a.lipidCarbon, 1) }
   const ion = hsvToRgb(a.ionHue, 0.85, 1)
   const water: [number, number, number] = [0.72, 0.8, 0.9]
   const carbonIndex = s.elements.indexOf('C')
@@ -214,12 +226,13 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     let rgb: [number, number, number]
     if (a.colorBy === 'element') rgb = ELEMENT_COLORS[s.elements[s.element[i]]] ?? [0.8, 0.8, 0.8]
     else if (k === KIND.ligand) rgb = isC ? ligand.carbon : ligand.other
+    else if (k === KIND.lipid) rgb = isC ? lipid.carbon : lipid.other
     else if (k === KIND.ion) rgb = ion
     else if (k === KIND.water) rgb = water
     else rgb = isC ? chainColor[ci].carbon : chainColor[ci].other
     if (marked && marked[i] >= 0) rgb = isC ? marks[marked[i]].carbon : marks[marked[i]].other
     else if (emphasis?.mute) rgb = pale(rgb)
-    const r = radiusOf(s.elements[s.element[i]]) * a.radiusScale
+    const r = (s.coarse ? BEAD_RADIUS : radiusOf(s.elements[s.element[i]])) * a.radiusScale
     for (let c = 0; c < ops.length; c++) {
       const m = ops[c]
       const x0 = s.x[i]

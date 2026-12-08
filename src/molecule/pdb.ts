@@ -1,5 +1,6 @@
 // Reads the fixed-column PDB format (wwPDB format 3.3). Keeps the first model of an ensemble and the first
 // alternate location of each atom, reads biological assemblies (REMARK 350) and molecule names (COMPND).
+import { membraneFromDummies } from './membrane'
 import { AltFilter, StructureBuilder, type Assembly, type Entity, type Structure } from './structure'
 
 export class ParseError extends Error {}
@@ -16,6 +17,9 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   const alts = new AltFilter()
   const polymerHet = new Set<string>(['MSE'])
   const hetNames: Record<string, string> = {}
+  // OPM's membrane boundaries: dummy atoms N (inner side) and O (outer side), residue DUM.
+  const inner: [number, number, number][] = []
+  const outer: [number, number, number][] = []
 
   // COMPND: MOL_ID: 1; MOLECULE: HEMOGLOBIN (DEOXY) (ALPHA CHAIN); CHAIN: A, C;
   let compnd = ''
@@ -46,8 +50,15 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
       const rawName = line.slice(12, 16)
       const atomName = rawName.trim()
       const alt = line[16] ?? ' '
-      const resName = line.slice(17, 20).trim()
-      const chainId = line[21] ?? ' '
+      // Columns 18-20, and 21 too: simulation programs write 4-letter names there (POPC, TIP3), which wwPDB leaves blank.
+      const resName = line.slice(17, 21).trim()
+      if (resName === 'DUM') {
+        if (atomName === 'N') inner.push([x, y, z])
+        else if (atomName === 'O') outer.push([x, y, z])
+        continue
+      }
+      // A blank chain takes the segment id (columns 73-76) when there is one: CHARMM-GUI names PROA, MEMB, IONS.
+      const chainId = (line[21] ?? ' ') === ' ' && line.slice(72, 76).trim() ? line.slice(72, 76).trim() : (line[21] ?? ' ')
       const resSeq = parseInt(line.slice(22, 26), 10) || 0
       const iCode = line[26] ?? ' '
       // The first alternate location of each residue, whatever letter the file uses.
@@ -60,7 +71,8 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     } else if (rec === 'ENDMDL') {
       inFirstModel = false
     } else if (rec === 'HEADER') {
-      id = line.slice(62, 66).trim()
+      // OPM and some programs write XXXX where the PDB id goes.
+      id = line.slice(62, 66).trim().replace(/^X{4}$/, '')
     } else if (rec === 'TITLE ') {
       titleParts.push(line.slice(10, 80).trim())
     } else if (rec === 'COMPND') {
@@ -123,6 +135,8 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   if (modelCount > 1) notes.push(`Drawing model 1 of ${modelCount}.`)
   if (badLines) warnings.push(`Skipped ${badLines} atom lines with unreadable coordinates.`)
 
+  const membrane = membraneFromDummies(inner, outer)
+  if (membrane) notes.push(`The membrane's hydrocarbon core is marked in the file (OPM), ${(membrane.halfThickness * 2).toFixed(1)} Å thick.`)
   const { entities, entityOfChain } = parseCompnd(compnd)
   const title = titleParts.join(' ').replace(/\s+/g, ' ').trim()
   return b.finish({
@@ -137,6 +151,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     warnings,
     notes,
     hetNames,
+    membrane,
   })
 }
 
