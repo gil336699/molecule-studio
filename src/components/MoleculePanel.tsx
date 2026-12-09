@@ -34,7 +34,7 @@ const DRAW_AS: { label: string; options: SegOption<RepKind>[] }[] = [
   {
     label: 'Atoms',
     options: [
-      { value: 'spacefill', label: 'Spacefill', tip: 'Every atom as a sphere of its van der Waals radius, as in Goodsell’s pictures: the space the molecule fills.' },
+      { value: 'spacefill', label: 'Spacefill', tip: 'Every atom as a sphere at Illustrate’s radii, close to van der Waals radii, as in Goodsell’s pictures: the space the molecule fills.' },
       { value: 'ballstick', label: 'Ball and stick', tip: 'Small balls for the atoms and sticks for the bonds, for a ligand, an active site or a small molecule.' },
       { value: 'sticks', label: 'Sticks', tip: 'Bonds only, as even sticks: the chemistry of a close-up, without the atoms’ bulk.' },
     ],
@@ -340,12 +340,12 @@ function PartRow(p: {
   return (
     <>
       <tr>
-        <td style={{ width: 24 }}>
+        <td style={{ width: 30 }}>
           <label className="check" data-tip={p.shown ? `Hide ${p.name.toLowerCase()}.` : `Show ${p.name.toLowerCase()}.`}>
             <input type="checkbox" aria-label={`Show ${p.name}`} checked={p.shown} onChange={(e) => p.onToggle(e.target.checked)} />
           </label>
         </td>
-        <td style={{ width: 26 }}>
+        <td style={{ width: 30 }}>
           {p.swatch && p.onPick ? (
             <button
               type="button"

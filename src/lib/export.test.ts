@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { PRESETS, cloneRecipe } from '../illustrate/recipe'
 import { chooseSize, chooseUse, SIZES, sizeOf } from './exportPresets'
 import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, SCHEMA, type ExportOptions, type SheetOptions } from './project'
-import { fitView, legendSize, overlayItems, planSheet, setCells, type PlanInput } from './sheetLayout'
+import { fitView, legendSize, overlayItems, planSheet, setCells, titleCells, type PlanInput } from './sheetLayout'
 import { encodeTiff } from './tiff'
 import { sheetMarks } from './marks'
 import { measureText, type Item } from './scene'
@@ -304,5 +304,92 @@ describe('drawing set with a legend', () => {
     const legendItems = items.filter((i) => i.layer === 'Legend')
     expect(legendItems.length).toBeGreaterThan(0)
     for (const it of legendItems) expect(it.t === 'line' ? Math.min(it.y1, it.y2) : it.t === 'circle' ? it.cy - it.r : it.t === 'text' ? it.y - it.size : it.y).toBeGreaterThanOrEqual(600 - set.band)
+  })
+})
+
+describe('narrow sheets and long thin molecules', () => {
+  // Where a text item reaches, in its frame's px: rotated labels read upward, their letters left of the baseline.
+  const reach = (it: Item) => {
+    if (it.t !== 'text') return null
+    const L = measureText(it.text, it.size, it.font, it.weight)
+    if (it.rotate === -90) return { x0: it.x - 0.75 * it.size, x1: it.x + 0.25 * it.size, y0: it.y - L / 2, y1: it.y + L / 2 }
+    const x0 = it.anchor === 'middle' ? it.x - L / 2 : it.anchor === 'end' ? it.x - L : it.x
+    return { x0, x1: x0 + L, y0: it.y - 0.75 * it.size, y1: it.y + 0.25 * it.size }
+  }
+  // A 312 bp B-DNA duplex seen from the front: 106 nm long, 2.3 nm across.
+  const duplex = { minX: -530, maxX: 530, minY: -11.5, maxY: 11.5 }
+  const items = (plan: ReturnType<typeof planSheet>, view: { scale: number; pan: [number, number] }, sheet: SheetOptions, legend = rows, title: [string, string][] = []) =>
+    overlayItems({ width: plan.width, height: plan.height, pictureHeight: plan.pictureHeight, unit: plan.unit, sheet, legend, title, stacked: plan.stacked, single: { box: duplex, scale: view.scale * plan.zoom, pan: plan.pan } })
+
+  it('keeps the title block inside a one-column sheet, leaving out the date and view before the name, scale or credit', () => {
+    const sheet = { ...DEFAULT_SHEET, titleBlock: true }
+    const base = { ...input({ shape: 'molecule', unit: 'mm', width: 85, dpi: 600, lettering: 7 }, sheet), box: duplex }
+    const view = fitView(base)
+    const plan = planSheet({ ...base, view })
+    const title = titleCells({ molecule: 'Idealised all-atom B-DNA of a long test sequence, 312 bp', id: 'DNA', view: 'Front' }, '710 000 : 1', '2026-12-08')
+    const block = items(plan, view, sheet, rows, title).filter((i) => i.layer === 'Title block' && i.t === 'text')
+    for (const it of block) expect(reach(it)!.x1).toBeLessThanOrEqual(plan.width)
+    const texts = block.map((i) => (i.t === 'text' ? i.text : ''))
+    expect(texts).toEqual(expect.arrayContaining(['Scale', '710 000 : 1', 'Molecule Studio', 'After D. S. Goodsell']))
+    expect(texts).not.toContain('2026-12-08')
+    // The name keeps room to be read.
+    const name = block.find((i) => i.t === 'text' && i.text.startsWith('Idealised'))
+    expect(name && name.t === 'text' && name.text.length).toBeGreaterThan(8)
+    // On a wide sheet every cell stays.
+    const wide = planSheet({ ...base, options: { ...base.options, width: 260 }, view })
+    expect(items(wide, view, sheet, rows, title).some((i) => i.t === 'text' && i.text === '2026-12-08')).toBe(true)
+  })
+
+  it('keeps a long thin molecule’s dimension labels on the sheet', () => {
+    const sheet = { ...DEFAULT_SHEET, dimensions: true }
+    for (const width of [85, 120, 180]) {
+      const base = { ...input({ shape: 'molecule', unit: 'mm', width, dpi: 600, lettering: 7 }, sheet), box: duplex }
+      const view = fitView(base)
+      const plan = planSheet({ ...base, view })
+      const dims = items(plan, view, sheet).filter((i) => i.layer === 'Dimensions' && i.t === 'text')
+      expect(dims.length).toBe(2)
+      for (const it of dims) {
+        const r = reach(it)!
+        expect(r.x0).toBeGreaterThanOrEqual(0)
+        expect(r.x1).toBeLessThanOrEqual(plan.width)
+        expect(r.y0).toBeGreaterThanOrEqual(0)
+        expect(r.y1).toBeLessThanOrEqual(plan.pictureHeight)
+      }
+    }
+  })
+
+  it('fits the molecule clear of a long legend in a fixed frame, and leaves it where it was when they miss', () => {
+    const many = Array.from({ length: 16 }, (_, k) => ({ name: `Region ${k + 1}, bases ${k * 20 + 1}-${k * 20 + 20} [sense]`, colors: ['#3366cc'] }))
+    const sheet = { ...DEFAULT_SHEET, legend: true, scaleBar: true, dimensions: true }
+    const base = { ...input({ shape: 'fixed', unit: 'mm', width: 260, height: 110, dpi: 300, lettering: 7 }, sheet), box: duplex, legend: legendSize(many) }
+    const view = fitView(base)
+    const plan = planSheet({ ...base, view })
+    const s = plan.screenUnit
+    const legendTop = plan.picture.y + plan.picture.h - (16 + base.legend.h) * s
+    const legendRight = plan.picture.x + (16 + base.legend.w) * s
+    const left = stage.width / 2 + (duplex.minX - view.pan[0]) * view.scale
+    const right = stage.width / 2 + (duplex.maxX - view.pan[0]) * view.scale
+    const bottom = stage.height / 2 - (duplex.minY - view.pan[1]) * view.scale
+    expect(left >= legendRight || bottom <= legendTop).toBe(true)
+    expect(right).toBeLessThanOrEqual(plan.picture.x + plan.picture.w)
+    // A one-row legend under a round molecule misses it: the fit is the plain one.
+    const round = { ...input({ shape: 'fixed', unit: 'mm', width: 180, height: 180, dpi: 300 }, sheet), box: { minX: -30, maxX: 30, minY: -30, maxY: 30 } }
+    const plain = fitView({ ...round, sheet: { ...sheet, legend: false }, legend: { w: 0, h: 0 } })
+    expect(fitView(round)).toEqual(plain)
+  })
+})
+
+describe('title block', () => {
+  it('keeps every cell whole when the sheet has room, whatever the sums round to', () => {
+    // Cells exactly as wide as their text: rounding in their sum must not shorten the last one.
+    for (const width of [180, 210, 260, 297, 420]) {
+      const base = input({ shape: 'fixed', unit: 'mm', width, height: 110, dpi: 300, lettering: 7 }, { titleBlock: true })
+      const plan = planSheet({ ...base, view: fitView(base) })
+      const title = titleCells({ molecule: 'Idealised B-DNA of a long test sequence, 312 bp, with one modified base near the end of a strand', id: 'DNA', view: 'Front' }, '1 800 000 : 1', '2026-12-08')
+      const texts = overlayItems({ width: plan.width, height: plan.height, pictureHeight: plan.pictureHeight, unit: plan.unit, sheet: base.sheet, legend: [], title, stacked: false })
+        .filter((i) => i.layer === 'Title block' && i.t === 'text')
+        .map((i) => (i.t === 'text' ? i.text : ''))
+      for (const whole of ['PDB ID', 'DNA', 'View', 'Front', 'Scale', '1 800 000 : 1', 'Drawn', '2026-12-08', 'Molecule Studio', 'After D. S. Goodsell']) expect(texts).toContain(whole)
+    }
   })
 })

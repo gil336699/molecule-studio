@@ -176,7 +176,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary { background: var(--ink); color: var(--paper); }
 .btn.primary:hover:not([aria-disabled="true"]) { background: var(--ink-2); }
 .btn[aria-disabled="true"] { color: var(--ink-2); border-color: var(--hair); cursor: not-allowed; }
-.btn.small { min-height: 24px; padding: 0 8px; font-size: var(--step--1); }
+.btn.small { min-height: var(--target); padding: 0 8px; font-size: var(--step--1); }
 .seg { display: inline-flex; flex-wrap: wrap; }
 .seg .btn + .btn { margin-left: calc(-1 * var(--rule)); }
 .seg .btn[aria-pressed="true"], .seg .btn[aria-selected="true"] { background: var(--ink); color: var(--paper); }
@@ -228,10 +228,14 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .parts tr:first-child td { border-top: 0; }
 .parts .n { font: var(--step--1) var(--mono); color: var(--ink-2); text-align: right; white-space: nowrap; }
 .parts .name { overflow-wrap: anywhere; }
-.hues { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 0 2px 26px; }
-.hue { width: 20px; height: 20px; border-radius: 50%; border: var(--rule) solid var(--ink); cursor: pointer; padding: 0; }
-.hue[aria-pressed="true"] { outline: 2px solid var(--red); outline-offset: 1px; }
-.swatch-btn { width: 18px; height: 18px; border-radius: 50%; border: var(--rule) solid var(--ink); cursor: pointer; padding: 0; flex: none; }
+.hues { display: flex; flex-wrap: wrap; gap: 0; padding: 2px 0 2px 30px; }
+/* Colour chips: the circle as drawn, inside a target of 28 px (a transparent border, the colour clipped to the circle). */
+.hue, .swatch-btn { box-sizing: border-box; width: var(--target); height: var(--target); border-radius: 50%; border: 4px solid transparent; background-clip: padding-box; box-shadow: inset 0 0 0 var(--rule) var(--ink); cursor: pointer; padding: 0; flex: none; }
+.swatch-btn { border-width: 5px; }
+.hue[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--red), inset 0 0 0 3px var(--paper); }
+/* The row's check box takes the cell's whole target. */
+.parts .check { min-width: var(--target); justify-content: center; }
+.tblock dd a { display: inline-block; padding-block: 6px; margin-block: -6px; }
 
 /* the title block under the controls */
 .tblock { border-top: var(--rule) solid var(--line); font-size: var(--step--1); }

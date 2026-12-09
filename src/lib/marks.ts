@@ -179,7 +179,9 @@ export function sheetMarks(box: Box, view: { scale: number; pan: readonly [numbe
       marks.push({ kind: 'text', role: 'dim-text', x: mid, y: y + 4 * u, text: wText, anchor: 'middle', rotate: 0 })
     } else {
       marks.push({ kind: 'line', role: 'dim-line', x1: left, y1: y, x2: right, y2: y })
-      marks.push({ kind: 'text', role: 'dim-text', x: mid, y: y + 16 * u, text: wText, anchor: 'middle', rotate: 0 })
+      // Under a short dimension the label is wider than the molecule; it stays on the sheet.
+      const reach = (wText.length * 7.3 * u) / 2 + 3 * u
+      marks.push({ kind: 'text', role: 'dim-text', x: Math.max(reach, Math.min(mid, width - reach)), y: y + 16 * u, text: wText, anchor: 'middle', rotate: 0 })
     }
     for (const x of [left, right]) marks.push({ kind: 'line', role: 'dim-tick', x1: x - tick, y1: y + tick, x2: x + tick, y2: y - tick })
     // Height, to the right.
@@ -195,7 +197,12 @@ export function sheetMarks(box: Box, view: { scale: number; pan: readonly [numbe
       marks.push({ kind: 'text', role: 'dim-text', x: x + 4 * u, y: vmid, text: hText, anchor: 'middle', rotate: -90 })
     } else {
       marks.push({ kind: 'line', role: 'dim-line', x1: x, y1: top, x2: x, y2: bottom })
-      marks.push({ kind: 'text', role: 'dim-text', x: x + 16 * u, y: vmid, text: hText, anchor: 'middle', rotate: -90 })
+      // Beside a short dimension the label stands outside its line, and must stay on the sheet: a long thin molecule
+      // (a DNA duplex) has a label longer than its height. The label reads upward, so its letters lie left of its
+      // baseline: keeping the baseline 3 sheet px inside the frame keeps the letters in.
+      const reach = (hText.length * 7.3 * u) / 2 + 3 * u
+      const ty = Math.max(reach, Math.min(vmid, height - reach))
+      marks.push({ kind: 'text', role: 'dim-text', x: Math.min(x + 16 * u, width - 3 * u), y: ty, text: hText, anchor: 'middle', rotate: -90 })
     }
     for (const yy of [top, bottom]) marks.push({ kind: 'line', role: 'dim-tick', x1: x - tick, y1: yy + tick, x2: x + tick, y2: yy - tick })
   }

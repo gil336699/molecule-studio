@@ -1,6 +1,7 @@
 // The look, as a recipe of numbers. It follows David Goodsell's Illustrate (github.com/ccsb-scripps/Illustrate,
-// Apache-2.0) term for term, but lengths that Illustrate counts in pixels are stored in ångströms here, so the
-// picture keeps its look when the view zooms. Illustrate's pixel scale for the conversion is REFERENCE_SCALE.
+// Apache-2.0) term for term, but lengths that Illustrate counts in pixels (the shadow's rcone and grid) are stored in
+// ångströms here, so the picture keeps its look when the view zooms. Illustrate's pixel scale for the conversion is
+// REFERENCE_SCALE. The contour range Illustrate reads in ångströms and scales to pixels itself (illustrate.f).
 
 /**
  * Pixels per ångström at which the reference picture (PDB-101's HDAC8/6/7 plate) was drawn before it was
@@ -31,7 +32,8 @@ export interface Recipe {
     fold: number
     /**
      * Weight of the outside outline round the molecule, as a multiple of the other lines; 0 or 1 keeps one weight.
-     * Technical illustrators make it about 2.5 times the inside lines (Kulkarni 2017: 0.35 mm against 0.18 mm),
+     * Technical illustrators make it about 2.5 times the inside lines (Kulkarni 2017; the usual pen pair, 0.35 mm
+     * against 0.18 mm, is about 2),
      * and draw it outside the object, with round corners.
      */
     outline: number
@@ -124,7 +126,7 @@ export const PRESETS: Record<PresetId, { name: string; tip: string; recipe: Reci
   },
   motm: {
     name: 'Molecule of the Month',
-    tip: 'Illustrate’s graded outlines, flat colours and soft crevice shadows, matched to the PDB-101 HDAC picture.',
+    tip: 'Illustrate’s graded outlines, flat colours and soft crevice shadows, with settings measured on the PDB-101 HDAC picture.',
     recipe: { lines: 'illustrate', ink: '#000000', fill: 'colour', drawing: ONE_WEIGHT, ...ILLUSTRATE_LINES, lineWeight: 1, lineFit: true, shadow: GOODSELL_SHADOW, fog: NO_FOG, background: '#ffffff' },
   },
   ink: {

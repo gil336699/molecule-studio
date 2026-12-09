@@ -1,8 +1,7 @@
 // Representations: how the molecule's atoms are drawn. Spacefill is the draw list's own spheres. The others swap the
 // polymer's spheres for a mesh (cartoon, tube, pipes and planks, surfaces) or shrink every sphere and add bonds (ball
 // and stick, sticks). Every mesh vertex names a draw-list sphere, so the renderer's colour, lines, picking and
-// highlights work on all of them unchanged. Ligands, ions and lipids stay spheres beside a cartoon or surface, as in
-// Goodsell's pictures.
+// highlights work on all of them unchanged. Ligands, ions and lipids stay spheres beside a cartoon or surface.
 import type { DrawList } from './appearance'
 import { joinMeshes, MeshBuilder, type Mesh } from './mesh'
 import { backboneOf, SS, type Backbone } from './secondary'

@@ -1,7 +1,7 @@
 // The Look tab: the drawing style, what the lines emphasise and how heavy they are, the shadows, and the colours.
 import { DEEP_FOR, DETAIL_NAMES, DETAILS, PRESETS, type Detail, type Fill, type PresetId, type Recipe } from '../illustrate/recipe'
 import type { Appearance } from '../molecule/appearance'
-import { Check, Section, Seg, Slider } from './controls'
+import { Button, Check, Section, Seg, Slider } from './controls'
 
 interface Props {
   recipe: Recipe
@@ -31,13 +31,26 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
     <>
       <Section title="Style">
         <div className="seg stacked" role="group" aria-label="Style">
-          {PRESET_ORDER.map((id) => (
-            <button key={id} type="button" className="btn" aria-pressed={preset === id} data-tip={PRESETS[id].tip} onClick={() => onPreset(id)}>
-              {PRESETS[id].name}
-              {preset === 'custom' && basePreset === id && <span className="muted mono edited">edited</span>}
-            </button>
-          ))}
+          {PRESET_ORDER.map((id) => {
+            const edited = preset === 'custom' && basePreset === id
+            return (
+              <button key={id} type="button" className="btn" aria-pressed={preset === id} data-tip={edited ? `Edited. Click to go back to its own settings. ${PRESETS[id].tip}` : PRESETS[id].tip} onClick={() => onPreset(id)}>
+                {PRESETS[id].name}
+                {edited && <span className="muted mono edited">edited</span>}
+              </button>
+            )
+          })}
         </div>
+        {preset === 'custom' && (
+          <div className="row two">
+            <span className="muted" style={{ fontSize: 'var(--step--1)' }}>
+              Settings changed by hand
+            </span>
+            <Button small tip={`Go back to ${PRESETS[basePreset].name}’s own lines, shadows, fog, ink and fill. The colours and the way of drawing stay as they are.`} onClick={() => onPreset(basePreset)}>
+              Reset {PRESETS[basePreset].name}
+            </Button>
+          </div>
+        )}
       </Section>
 
       <Section title="Lines">
@@ -66,7 +79,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
             </div>
             <Slider
               label={<span className="term">Outline</span>}
-              tip="Weight of the outline round the whole molecule, as a multiple of the inside lines. Technical illustrators use about 2.5 (0.35 mm against 0.18 mm)."
+              tip="Weight of the outline round the whole molecule, as a multiple of the inside lines. Technical illustrators use about 2.5 (Kulkarni 2017); the usual pen pair, 0.35 mm against 0.18 mm, is about 2."
               value={Math.max(1, r.drawing.outline)}
               min={1}
               max={4}
@@ -99,7 +112,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
           <>
             <Slider
               label="Line weight"
-              tip="Width of Illustrate’s outline kernel, in screen pixels. 1 matches the PDB-101 HDAC picture."
+              tip="Width of Illustrate’s outline kernel, in screen pixels. 1 was measured on the PDB-101 HDAC picture."
               value={r.lineWeight}
               min={0.5}
               max={3}
@@ -121,7 +134,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         <Check label="Shadows in crevices" tip="Atoms nearer you shade the surface below them, as in Goodsell’s pictures (Illustrate’s conical shadows)." checked={r.shadow.on} onChange={(v) => update((x) => ({ ...x, shadow: { ...x.shadow, on: v } }))} />
         <Slider
           label="Darkest"
-          tip="How dark the deepest crevices may get, as a share of the full colour. 50 % matches the PDB-101 HDAC picture; Illustrate’s own examples go darker."
+          tip="How dark the deepest crevices may get, as a share of the full colour. 50 % was measured on the PDB-101 HDAC picture; Illustrate’s example input goes darker."
           value={r.shadow.floor}
           min={0.1}
           max={0.95}
@@ -132,7 +145,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         />
         <Slider
           label="Reach"
-          tip="How far round each point the shadow looks for atoms above it, in ångströms. 2.5 Å matches the PDB-101 HDAC picture."
+          tip="How far round each point the shadow looks for atoms above it, in ångströms. 2.5 Å was measured on the PDB-101 HDAC picture."
           value={r.shadow.reach}
           min={1}
           max={8}
@@ -157,7 +170,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         />
         <Slider
           label="Strength"
-          tip={r.fill === 'white' ? 'The fill is white, so only highlighted residues show colour, at their own strength.' : 'How strong the colours are (HSV saturation). 60 % matches the pastels of the PDB-101 HDAC picture.'}
+          tip={r.fill === 'white' ? 'The fill is white, so only highlighted residues show colour, at their own strength.' : 'How strong the colours are (HSV saturation). 60 % was measured on the pastels of the PDB-101 HDAC picture.'}
           disabled={r.fill === 'white'}
           value={a.saturation}
           min={0.15}
@@ -168,7 +181,7 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         />
         <Slider
           label="Carbon"
-          tip="Carbon atoms a little paler than the rest, so the atoms of each residue read apart. 80 % of the strength matches the PDB-101 HDAC picture and Illustrate’s examples."
+          tip="Carbon atoms a little paler than the rest, so the atoms of each residue read apart. 80 % of the strength was measured on the PDB-101 HDAC picture, and is the share in Illustrate’s example."
           value={a.carbonSaturation}
           min={0.4}
           max={1}

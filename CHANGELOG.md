@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 2026-12-08
+
+- **Sheets fit a journal column.** On a one-column (85 mm) sheet the title block leaves out the date, then the view, then the PDB ID, rather than run off the edge: before, its last cell ran up to 8 mm past the sheet on every molecule. The molecule's name, the scale and the Goodsell credit always stay.
+- **Long thin molecules keep their dimensions on the sheet.** A label longer than its dimension line (the 2.3 nm across a 105 nm DNA duplex) moves along the line to stay on the sheet; before, it ran off the edge.
+- **A long legend no longer covers the molecule** in a fixed-size frame: the molecule is fitted above or beside the legend, whichever draws it larger. Before, a 16-row legend hid the left 22 nm of a 105 nm DNA. Frames where they miss each other are unchanged.
+- **Reset an edited style.** Once you change a style, a Reset button under the list (and the style's own tip) says how to go back to its settings; clicking the style again still does the same. The colours and the way of drawing stay.
+- **Bigger targets.** The parts' check boxes and colour chips, the hue chips, the small buttons (Add, Face, Remove, Reset) and the RCSB link are 28 px, as everything else is. The chips look the same.
+- **Corrections from a fact-check.** Spacefill is drawn at Illustrate's radii, close to van der Waals radii, not at van der Waals radii. Kulkarni's 2.5 times outline is no longer said to be 0.35 mm against 0.18 mm (that is about 2). 1T64's two cation sites: potassium activates HDAC8 at one and inhibits it at the other (Gantt et al. 2010). The phantom line's dots are the app's choice, not ISO 128's. The HDAC plate is credited as written and illustrated by its four student authors, with Goodsell and Burley as co-authors, and only its illustrations are CC BY 4.0. The README notes OPM's entry gives bacteriorhodopsin's core as 31.8 Å, where its file marks 30.0 Å.
+
 ## 0.4.0 2026-12-08
 
 - **Eight ways to draw a molecule** (Molecule › Draw as), each in the same flat colours, cone shadows and technical-drawing lines. Before, every atom was a sphere.

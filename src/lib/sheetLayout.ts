@@ -185,9 +185,29 @@ export function fitView(input: Omit<PlanInput, 'view'>, fill = 0.72): { scale: n
     const notes = sideRoom(input)
     const l = Math.min(notes.left * plan.screenUnit, p.w / 3)
     const r = Math.min(notes.right * plan.screenUnit, p.w / 3)
-    const f = fitBox(box, p.w - l - r, p.h, fill)
-    scale = f.scale
-    pan = [f.pan[0] - (p.x + l + (p.w - l - r) / 2 - stage.width / 2) / scale, f.pan[1] + (p.y + p.h / 2 - stage.height / 2) / scale]
+    // The molecule centred in the part of the picture from x, w wide, from the top, h high.
+    const fitIn = (x: number, w: number, h: number) => {
+      const f = fitBox(box, w, h, fill)
+      return { scale: f.scale, pan: [f.pan[0] - (x + w / 2 - stage.width / 2) / f.scale, f.pan[1] + (p.y + h / 2 - stage.height / 2) / f.scale] as [number, number] }
+    }
+    let best = fitIn(p.x + l, p.w - l - r, p.h)
+    // The legend stands in the bottom-left corner, the scale bar beside or over it. A long legend (or a long thin
+    // molecule) would cover the molecule there: then fit the molecule above the legend or right of it, whichever
+    // draws it larger. Frames where they miss each other keep the molecule where it was.
+    if (sheet.layout === 'single' && sheet.legend && input.legend.h) {
+      const s = plan.screenUnit
+      const lw = (16 + input.legend.w + 8) * s
+      const lh = (16 + input.legend.h + 8 + (plan.stacked ? 34 : 0)) * s
+      const left = (v: { scale: number; pan: [number, number] }) => stage.width / 2 + (box.minX - v.pan[0]) * v.scale
+      const bottom = (v: { scale: number; pan: [number, number] }) => stage.height / 2 - (box.minY - v.pan[1]) * v.scale
+      if (left(best) < p.x + lw && bottom(best) > p.y + p.h - lh) {
+        const above = fitIn(p.x + l, p.w - l - r, p.h - lh)
+        const beside = fitIn(p.x + Math.max(l, lw), p.w - Math.max(l, lw) - r, p.h)
+        best = above.scale >= beside.scale ? above : beside
+      }
+    }
+    scale = best.scale
+    pan = best.pan
   } else if (o.shape === 'molecule' && sheet.layout === 'single') {
     // The crop grows with the molecule (and, in px, by a fixed margin), so settle it in a few steps.
     for (let i = 0; i < 4; i++) {
@@ -401,13 +421,36 @@ function legend(rows: LegendRow[], x: number, y: number, u: number, side: 'left'
   return items
 }
 
+/** Sheet px the molecule's name keeps in the title block before other cells are left out. */
+const NAME_ROOM = 110
+/** Cells left out of a narrow title block, in this order: the name, scale and credit always stay. */
+const DROPPED_FIRST = ['Drawn', 'View', 'PDB ID']
+
+/** `text` shortened with an ellipsis, at a word break where it can be, to fit `room`. */
+function shorten(text: string, size: number, font: 'sans' | 'mono', weight: number | undefined, room: number): string {
+  // A cell is made exactly as wide as its text, so allow for rounding: half a px.
+  if (measureText(text, size, font, weight) <= room + 0.5) return text
+  let t = text
+  while (t.length > 1 && measureText(t + '…', size, font, weight) > room) t = t.slice(0, -1)
+  const word = t.replace(/\s+\S{0,2}$/, '')
+  return (word.length >= 4 ? word : t).trimEnd() + '…'
+}
+
 /** The title block across the bottom of the sheet, ruled like the site's: a mono label over each value. */
-function titleBlock(cells: [string, string][], width: number, top: number, bottom: number, u: number): Item[] {
+function titleBlock(all: [string, string][], width: number, top: number, bottom: number, u: number): Item[] {
   const items: Item[] = []
   const pad = 10 * u
   const valueSize = 12 * u
   const labelSize = 9 * u
-  const widths = cells.map(([label, value]) => Math.max(measureText(value, valueSize, 'sans', 600), measureText(label, labelSize, 'mono')) + 2 * pad)
+  const widthOf = ([label, value]: [string, string]) => Math.max(measureText(value, valueSize, 'sans', 600), measureText(label, labelSize, 'mono')) + 2 * pad
+  // On a narrow sheet (a journal column), leave cells out rather than run them off the sheet's edge.
+  let cells = all
+  for (const label of DROPPED_FIRST) {
+    const others = cells.slice(1).reduce((s, c) => s + widthOf(c), 0)
+    if (width - others >= NAME_ROOM * u) break
+    cells = cells.filter(([l], k) => k === 0 || l !== label)
+  }
+  const widths = cells.map(widthOf)
   // The first cell (the molecule) takes what is left, and is shortened to fit if it must.
   const others = widths.slice(1).reduce((s, w) => s + w, 0)
   widths[0] = Math.max(width - others, 60 * u)
@@ -417,12 +460,11 @@ function titleBlock(cells: [string, string][], width: number, top: number, botto
   cells.forEach(([label, value], k) => {
     if (x >= width - pad) return
     if (k) items.push({ t: 'line', layer: 'Title block', x1: x, y1: top, x2: x, y2: bottom, width: u, color: SHEET.ink })
-    let text = value
-    if (k === 0) {
-      while (text.length > 4 && measureText(text, valueSize, 'sans', 600) > widths[0] - 2 * pad) text = text.slice(0, -2)
-      if (text !== value) text = text.replace(/\s+\S?$/, '') + '…'
-    }
-    items.push({ t: 'text', layer: 'Title block', x: x + pad, y: top + 14 * u, text: label, size: labelSize, font: 'mono', color: k === 0 ? SHEET.red : SHEET.ink2, anchor: 'start' })
+    // Each cell's text stops inside the cell, or (the last) inside the sheet's frame.
+    const room = Math.min(widths[k], width - x) - 2 * pad
+    const name = shorten(label, labelSize, 'mono', undefined, room)
+    const text = shorten(value, valueSize, 'sans', 600, room)
+    items.push({ t: 'text', layer: 'Title block', x: x + pad, y: top + 14 * u, text: name, size: labelSize, font: 'mono', color: k === 0 ? SHEET.red : SHEET.ink2, anchor: 'start' })
     items.push({ t: 'text', layer: 'Title block', x: x + pad, y: top + 31 * u, text, size: valueSize, font: 'sans', weight: 600, color: SHEET.ink, anchor: 'start' })
     x += widths[k]
   })
