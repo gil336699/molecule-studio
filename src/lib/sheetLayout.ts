@@ -39,8 +39,8 @@ export interface PlanInput {
   sheet: SheetOptions
   options: ExportOptions
   recipe: Recipe
-  /** The legend's size in sheet px; 0 by 0 without one. */
-  legend: { w: number; h: number }
+  /** The legend's rows as the app lists them; the plan fits them to the frame (`SheetPlan.legend`). */
+  legend: LegendRow[]
   /** Callouts to highlighted residues: a crop keeps room beside the molecule for their notes. */
   callouts?: { anchors: Anchor[]; style: CalloutStyle }
   /** The membrane's planes in the view: a crop keeps room left of the molecule for their dimension. */
@@ -73,6 +73,8 @@ export interface SheetPlan {
   lineWeight: number
   /** The scale bar sits over the legend, for want of room beside it. */
   stacked: boolean
+  /** The legend's rows as drawn, on the stage and in the file: fitted across the frame; none with the legend off. */
+  legend: LegendRow[]
   problem: string | null
   /** Advice that doesn't stop the export. */
   notice: string | null
@@ -81,8 +83,39 @@ export interface SheetPlan {
 /** The legend's size in sheet px. */
 export function legendSize(rows: LegendRow[]): { w: number; h: number } {
   if (!rows.length) return { w: 0, h: 0 }
-  const text = Math.max(...rows.map((r) => swatchWidth(r, 1) + 8 + measureText(r.name, 12, 'sans')))
-  return { w: 8 + text + 10, h: rows.length * 20 }
+  return { w: Math.max(...rows.map((r) => rowWidth(r, r.name))), h: rows.length * 20 }
+}
+
+/** A legend row's width in sheet px with `name`: the swatches, the name and the padding round them. */
+const rowWidth = (r: LegendRow, name: string) => 8 + swatchWidth(r, 1) + 8 + measureText(name, 12, 'sans') + 10
+
+/** Sheet px kept between the legend and the frame's edges, left and right together. */
+const LEGEND_MARGIN = 32
+
+/**
+ * The legend's rows fitted to `room` sheet px across. A legend that fits is kept as it is. One too wide counts its
+ * chains instead of listing them, in every row at once (one row counting and the next listing would read as a
+ * mistake); a name still too long ends in an ellipsis, at a word break where it can. `cut` says a name was shortened.
+ */
+export function fitLegend(rows: LegendRow[], room: number): { rows: LegendRow[]; cut: boolean } {
+  if (rows.every((r) => rowWidth(r, r.name) <= room + 0.5)) return { rows, cut: false }
+  let cut = false
+  const fitted = rows.map((r) => {
+    const name = r.short ?? r.name
+    const text = room - rowWidth(r, '')
+    if (measureText(name, 12, 'sans') <= text + 0.5) return { ...r, name }
+    cut = true
+    return { ...r, name: shorten(name, 12, 'sans', undefined, Math.max(0, text)) }
+  })
+  return { rows: fitted, cut }
+}
+
+/** A fixed frame on the stage: the export's shape, as large as the stage holds with room for its crop marks. */
+function fixedRect(stage: PlanInput['stage'], o: ExportOptions): Rect {
+  const aspect = toPx(o.width, o.unit, 96) / Math.max(1e-6, toPx(o.height, o.unit, 96))
+  const h = Math.max(1, Math.min((stage.width - 2 * INSET) / aspect, stage.height - 2 * INSET))
+  const w = h * aspect
+  return { x: (stage.width - w) / 2, y: (stage.height - h) / 2, w, h }
 }
 
 /** Whether the scale bar must sit over the legend: a bar is at most a fifth of the frame, right of 0.8 of it less 40. */
@@ -100,23 +133,25 @@ function cropRoom(sheet: SheetOptions, legend: { w: number; h: number }, stacked
 }
 
 export function planSheet(input: PlanInput): SheetPlan {
-  const { stage, view, box, sheet, options: o, recipe, legend } = input
+  const { stage, view, box, sheet, options: o, recipe } = input
   const tb = sheet.titleBlock ? TITLE_BAND : 0
   // A sheet px in print, in 1/96 in: 12 sheet px of lettering are `lettering` points (72 to the inch).
   const sheetIn96 = o.unit === 'px' ? 1 : ((o.lettering / 12) * 96) / 72
   // The paper's width in sheet px, for exports in mm or in.
   const paper = o.unit === 'px' ? 0 : toPx(o.width, o.unit, 96) / sheetIn96
+  const crop = o.shape === 'molecule' && sheet.layout === 'single'
+  // The legend, fitted across the frame. A print's frame is its paper. In px a sheet px is a stage px: the frame is
+  // as drawn on the stage, and a crop, which grows to hold its legend, is held to the stage's width.
+  const frameSheet = paper || (o.shape === 'fixed' ? fixedRect(stage, o).w : crop ? stage.width - 2 * INSET : stage.width)
+  const fit = sheet.legend ? fitLegend(input.legend, frameSheet > 0 ? frameSheet - LEGEND_MARGIN : Infinity) : { rows: [], cut: false }
+  const legend = legendSize(fit.rows)
   let rect: Rect
   let s: number
   let problem: string | null = null
   if (o.shape === 'fixed') {
-    const aspect = toPx(o.width, o.unit, 96) / Math.max(1e-6, toPx(o.height, o.unit, 96))
-    const k = Math.min((stage.width - 2 * INSET) / aspect, stage.height - 2 * INSET)
-    const h = Math.max(1, k)
-    const w = h * aspect
-    rect = { x: (stage.width - w) / 2, y: (stage.height - h) / 2, w, h }
-    s = paper ? w / paper : 1
-  } else if (o.shape === 'molecule' && sheet.layout === 'single') {
+    rect = fixedRect(stage, o)
+    s = paper ? rect.w / paper : 1
+  } else if (crop) {
     const left = stage.width / 2 + (box.minX - view.pan[0]) * view.scale
     const right = stage.width / 2 + (box.maxX - view.pan[0]) * view.scale
     const top = stage.height / 2 - (box.maxY - view.pan[1]) * view.scale
@@ -171,7 +206,11 @@ export function planSheet(input: PlanInput): SheetPlan {
   let notice: string | null = null
   if (!problem && sheet.layout === 'set' && sheet.legend && setLegend(width, pictureHeight, unit, legend).band > 0.4 * pictureHeight)
     notice = 'The legend takes much of the drawing set at this size, so the views are small. Make the export larger, or turn the legend off.'
-  return { rect, picture, screenUnit: s, pan, width, height, pictureHeight, unit, zoom, lineWeight, stacked, problem, notice }
+  else if (!problem && fit.cut)
+    notice = paper
+      ? 'The legend’s names are cut short to fit the frame. Make the export wider or the lettering smaller to show them whole.'
+      : 'The legend’s names are cut short to fit the frame. In px the lettering follows the drawing on screen: a wider window shows them whole.'
+  return { rect, picture, screenUnit: s, pan, width, height, pictureHeight, unit, zoom, lineWeight, stacked, legend: fit.rows, problem, notice }
 }
 
 /** The view that fits the molecule in the export's frame: centred in a fixed frame, or with its crop on the stage. */
@@ -194,10 +233,11 @@ export function fitView(input: Omit<PlanInput, 'view'>, fill = 0.72): { scale: n
     // The legend stands in the bottom-left corner, the scale bar beside or over it. A long legend (or a long thin
     // molecule) would cover the molecule there: then fit the molecule above the legend or right of it, whichever
     // draws it larger. Frames where they miss each other keep the molecule where it was.
-    if (sheet.layout === 'single' && sheet.legend && input.legend.h) {
+    const legend = legendSize(plan.legend)
+    if (sheet.layout === 'single' && legend.h) {
       const s = plan.screenUnit
-      const lw = (16 + input.legend.w + 8) * s
-      const lh = (16 + input.legend.h + 8 + (plan.stacked ? 34 : 0)) * s
+      const lw = (16 + legend.w + 8) * s
+      const lh = (16 + legend.h + 8 + (plan.stacked ? 34 : 0)) * s
       const left = (v: { scale: number; pan: [number, number] }) => stage.width / 2 + (box.minX - v.pan[0]) * v.scale
       const bottom = (v: { scale: number; pan: [number, number] }) => stage.height / 2 - (box.minY - v.pan[1]) * v.scale
       if (left(best) < p.x + lw && bottom(best) > p.y + p.h - lh) {
@@ -433,7 +473,8 @@ function shorten(text: string, size: number, font: 'sans' | 'mono', weight: numb
   let t = text
   while (t.length > 1 && measureText(t + '…', size, font, weight) > room) t = t.slice(0, -1)
   const word = t.replace(/\s+\S{0,2}$/, '')
-  return (word.length >= 4 ? word : t).trimEnd() + '…'
+  // No comma or colon left before the ellipsis: "Histone H4…", not "Histone H4,…".
+  return (word.length >= 4 ? word : t).replace(/[\s,;:]+$/, '') + '…'
 }
 
 /** The title block across the bottom of the sheet, ruled like the site's: a mono label over each value. */

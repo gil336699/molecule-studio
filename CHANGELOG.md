@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0 2026-12-09
+
+- **Colours from Goodsell's roles, kept apart where parts touch** (Molecule › Colours › Colours from: Roles). Before, each molecule took the next of 12 hues in the order of the file. Neighbours could get close colours, and past twelve molecules the hues repeated: on a 50-chain chromatin array coloured by chain, 32 pairs of different molecules were drawn in one colour, and 15 touching pairs were too close to tell apart. Now:
+  - The largest protein is blue, DNA orange and RNA red. Other molecules each take a family of their own, and copies of one molecule take tints of one family, as in Goodsell's pictures. The rules come from 61 Molecule of the Month pictures (see the README).
+  - The app finds which parts touch in the drawing, assembly copies included, and colours them so touching parts stay apart. It checks again as red–green colour-blind readers see them. On the chromatin array by chain, touching pairs too close went from 15 to 3 (19 to 6 for colour-blind readers), and different molecules in one colour from 32 to 0.
+  - Haem is drawn red with a yellow iron, chlorophylls green, flavins yellow and carotenoids orange. Other ligands take an accent that stands apart from the parts they touch: before, the ligand colour could land on a chain's own (0.025 apart in OKLab on haemoglobin by chain; now 0.24 for the accent and 0.10 for haem, for colour-blind readers).
+  - Strength stays in the range measured in his pictures, 30 to 60 %, and is 50 % by default (before, 60 %).
+- **Choosing a colour by hand** offers each family's tints, Auto, and White or Grey for context. A tint that would leave the part too close to one it touches has a red dot, and its tip says which part and for whom. You can still choose it. A part's tint is named under it ("Blue 2").
+- **A colour check** under Colour by says whether every touching pair is told apart, or names the worst. Fix colours lets the system choose again round your choices. Export says so too, without stopping the export.
+- **Preview as Red–green or Gray** shows the drawing as a reader with deuteranopia, or a grayscale print, would see it. Only the screen changes, not the exports.
+- **Highlights stand out from what they sit on.** A new highlight takes a hue away from its chain's colour and the ligands'. Clicking its colour skips the hues too close to them.
+- **Old projects keep their colours.** Projects saved before 0.5.0 open with Colours from: File order, the 12 hues of 0.4, with their hand-picked hues. If their touching parts clash, the check offers Use roles.
+- **Legends stay inside their frame.** Before, a legend coloured by chain listed every chain, and on a one-column sheet it ran past the frame's edge: on a 50-chain chromatin array at 85 mm it ran 18 mm past the right edge. Now a legend too wide for its frame counts the chains instead ("Histone H4, 12 chains"), in every row at once. A name still too long is cut at a word with an ellipsis, and the Sheet tab says how to show it whole. Wide sheets keep the full lists. This holds for crops, fixed frames and drawing sets, on the stage and in every file.
+- **Fixes.**
+  - In a legend coloured by chain, each strand of a DNA duplex was named by its chain twice ("DNA, chain I, chain I"). Now once.
+  - Larger lettering or a narrower width could grow a crop past the edge of the stage until you pressed Fit. It now refits itself, as it already did for a longer legend.
+  - A shortened name could keep a comma before its ellipsis ("Histone H4,…"). Now "Histone H4…".
+
 ## 0.4.1 2026-12-08
 
 - **Sheets fit a journal column.** On a one-column (85 mm) sheet the title block leaves out the date, then the view, then the PDB ID, rather than run off the edge: before, its last cell ran up to 8 mm past the sheet on every molecule. The molecule's name, the scale and the Goodsell credit always stay.

@@ -132,6 +132,7 @@ describe('project files', () => {
     const p = defaultProject(source)
     p.appearance.hiddenChains = ['O', 'P']
     p.appearance.hueOverrides = { 'entity:0': 28 }
+    p.appearance.picks = { 'chain:O': '7,5,10', ligand: '10,1,1' }
     p.recipe.drawing.detail = 'chains'
     p.export.lineWeight = 0.18
     p.appearance.representation = 'cartoon'
@@ -154,6 +155,18 @@ describe('project files', () => {
     expect(p.appearance.representation).toBe('spacefill')
     expect(p.recipe.lineFit).toBe(true)
     expect(p.recipe.fill).toBe('colour')
+  })
+
+  it('opens a project from before 0.5.0 in the colours it was drawn in, and keeps only well-formed picks', () => {
+    const file = (appearance: object) => JSON.stringify({ schema: 'molecule-studio.project', version: 1, source, appearance })
+    const old = parseProject(file({ saturation: 0.6, hueOverrides: { 'entity:0': 28 } }))
+    expect(old.appearance.palette).toBe('classic')
+    expect(old.appearance.saturation).toBe(0.6)
+    expect(old.appearance.hueOverrides).toEqual({ 'entity:0': 28 })
+    expect(defaultProject(source).appearance.palette).toBe('roles')
+    expect(parseProject(file({ palette: 'rainbow' })).appearance.palette).toBe('roles')
+    const picks = { 'entity:0': '5,6,10', 'chain:A': '12,0,0', 'chain:B': '10,10', bogus: '5,5,5', ligand: 3, ion: '10,8,0' }
+    expect(parseProject(file({ palette: 'roles', picks })).appearance.picks).toEqual({ 'entity:0': '5,6,10', ion: '10,8,0' })
   })
 
   it('opens a Black and white project from before 0.4.0 on white, as that style now draws', () => {

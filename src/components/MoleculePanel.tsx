@@ -1,10 +1,11 @@
 // The Molecule tab: where the molecule comes from, its parts as a schedule with colours and toggles, and what else
 // is drawn (ligands, ions, water, hydrogens, the biological assembly, how colours are given).
-import { useState } from 'react'
-import type { Appearance, ColorBy } from '../molecule/appearance'
-import { DEFAULT_HUES } from '../molecule/appearance'
+import { useDeferredValue, useMemo, useState, type ReactNode } from 'react'
+import { accentStrength, colourProblems, DEFAULT_HUES, fixPicks, strengthOf, trialPick, type Appearance, type ColorBy, type Colours, type PaletteKind } from '../molecule/appearance'
+import type { SeeAs } from '../molecule/colour'
+import { FAMILIES, pickerTints, tenthsKey, tone, type Check as ColourCheck, type Tenths } from '../molecule/palette'
 import { DETERGENTS, type Structure } from '../molecule/structure'
-import { assemblyCopies, hueColor, partColor, type MoleculeInfo } from '../app/model'
+import { assemblyCopies, hex, hueColor, partColor, type MoleculeInfo } from '../app/model'
 import { cleanPdbId, SAMPLES } from '../app/samples'
 import { Button, Check, Section, Seg, type SegOption } from './controls'
 import { REP_NAMES, type RepKind } from '../molecule/representation'
@@ -20,6 +21,36 @@ interface Props {
   onOpenFile: () => void
   /** A cartoon, tube, bonds or surface is being built. */
   building: boolean
+  /** The colours drawn, with their checks; null before the first drawing. */
+  colours: Colours | null
+  seeAs: SeeAs
+  onSeeAs: (v: SeeAs) => void
+}
+
+const PALETTES: SegOption<PaletteKind>[] = [
+  {
+    value: 'roles',
+    label: 'Roles',
+    tip: 'Goodsell’s roles: the largest protein blue, DNA orange, RNA red, its partners each in a family of their own, copies in tints of one family. Parts that touch are kept apart, also for colour-blind readers.',
+  },
+  { value: 'classic', label: 'File order', tip: 'The 12 hues of earlier versions, given in the file’s order. Parts that touch may come out alike.' },
+]
+
+const SEE_AS: SegOption<SeeAs>[] = [
+  { value: 'drawn', label: 'As drawn', tip: 'The drawing’s own colours.' },
+  {
+    value: 'deutan',
+    label: 'Red–green',
+    tip: 'As a reader with deuteranopia, the complete form of the most common red–green colour blindness, sees it (simulated after Machado and others 2009). Only on screen: exports keep the colours.',
+  },
+  { value: 'gray', label: 'Gray', tip: 'As a grayscale print shows it: lightness only. Only on screen: exports keep the colours.' },
+]
+
+/** Why a check fails, for a tip: who can't tell the two apart. */
+function whoFails(k: ColourCheck): string {
+  const normal = k.fails.includes('normal')
+  const blind = k.fails.includes('colour-blind')
+  return normal && blind ? 'for every reader' : normal ? 'in normal vision' : 'for red–green colour-blind readers'
 }
 
 const COLOR_BY: { value: ColorBy; label: string; tip: string }[] = [
@@ -56,7 +87,7 @@ const DRAW_AS: { label: string; options: SegOption<RepKind>[] }[] = [
   },
 ]
 
-export function MoleculePanel({ structure, info, appearance: a, update, sourceId, onSample, onFetch, onOpenFile, building }: Props) {
+export function MoleculePanel({ structure, info, appearance: a, update, sourceId, onSample, onFetch, onOpenFile, building, colours, seeAs, onSeeAs }: Props) {
   const [id, setId] = useState('')
   const [picking, setPicking] = useState<string | null>(null)
   const clean = cleanPdbId(id)
@@ -66,20 +97,69 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
   const toggleChains = (ids: string[], show: boolean) =>
     update((x) => ({ ...x, hiddenChains: show ? x.hiddenChains.filter((c) => !ids.includes(c)) : [...new Set([...x.hiddenChains, ...ids])] }))
 
+  const roles = colours?.palette === 'roles'
+  const problems = colours ? colourProblems(colours) : { clashes: [], gray: [] }
+  /** A part's name as the panel writes it, from the molecule it is a copy of. */
+  const partName = (pi: number) => {
+    const p = colours!.scene.parts[pi]
+    const e = info?.entities.find((x) => x.index === p.group)
+    if (!e) return p.name
+    return p.key.startsWith('chain:') ? `${e.base}, chain ${p.key.slice(6)}` : e.name
+  }
+  /** What a failing check says on the part (or ligand) row it marks. */
+  const explain = (k: ColourCheck, self: number) =>
+    k.what === 'ligand' ? `Too close to ${self < 0 ? partName(k.a) : 'the ligands'} where they touch, ${whoFails(k)}.` : `Too close to ${partName(k.a === self ? k.b : k.a)} where they touch, ${whoFails(k)}.`
+  const setPick = (key: string, t: Tenths | null) =>
+    update((x) => {
+      const picks = { ...x.picks }
+      if (t) picks[key] = tenthsKey(t)
+      else delete picks[key]
+      return { ...x, picks }
+    })
+
   const rows =
     info && structure
-      ? byChain
-        ? info.entities.flatMap((e) => e.chains.map((c) => ({ key: `chain:${c.id}`, name: `${e.name}`, sub: `Chain ${c.id}`, chains: [c.id], color: partColor(structure, a, c.index), hue: a.hueOverrides[`chain:${c.id}`] })))
-        : info.entities.map((e) => ({
-            key: `entity:${e.index}`,
-            name: e.name,
-            sub: e.chains.length > 1 ? `Chains ${e.chains.map((c) => c.id).join(', ')}` : `Chain ${e.chains[0].id}`,
-            chains: e.chains.map((c) => c.id),
-            color: partColor(structure, a, e.chains[0].index),
-            hue: a.hueOverrides[`entity:${e.index}`],
-          }))
+      ? (byChain
+          ? info.entities.flatMap((e) => e.chains.map((c) => ({ key: `chain:${c.id}`, name: e.base, sub: `Chain ${c.id}`, chains: [c] })))
+          : info.entities.map((e) => ({ key: `entity:${e.index}`, name: e.base, sub: e.chains.length > 1 ? `Chains ${e.chains.map((c) => c.id).join(', ')}` : `Chain ${e.chains[0].id}`, chains: e.chains }))
+        ).map((r) => {
+          // The part this row is drawn as: none when all its chains are hidden.
+          const drawn = r.chains.find((c) => (colours?.partOfChain[c.index] ?? -1) >= 0)
+          const pi = drawn && colours ? colours.partOfChain[drawn.index] : -1
+          const color = colours && (pi >= 0 || !roles) ? partColor(colours, (drawn ?? r.chains[0]).index) : 'transparent'
+          const name = roles && pi >= 0 ? colours!.names[pi] : ''
+          const clashes = pi >= 0 ? problems.clashes.filter((k) => k.what === 'parts' && (k.a === pi || k.b === pi)) : []
+          return { ...r, chains: r.chains.map((c) => c.id), pi, color, tint: name, clashes, hue: a.hueOverrides[r.key] }
+        })
       : []
   const swatchesOn = a.colorBy === 'molecule' || a.colorBy === 'chain'
+  const ligandClashes = problems.clashes.filter((k) => k.what === 'ligand')
+  const handPicked = Object.keys(a.picks).length + Object.keys(a.hueOverrides).length
+
+  /** The picker under a part's row: tints in the roles system, else the 12 hues of the file-order colours. */
+  const pickerFor = (key: string, hue: number | undefined, onHue: (h: number) => void, saturation: number, accent = false): ReactNode =>
+    roles && colours ? (
+      <TintPicker
+        strength={accent ? accentStrength(a) : strengthOf(a)}
+        appearance={a}
+        colours={colours}
+        pickKey={key}
+        explain={(k) => explain(k, key === 'ligand' ? -1 : colours.scene.parts.findIndex((p) => p.key === key))}
+        onPick={(t) => {
+          setPick(key, t)
+          setPicking(null)
+        }}
+      />
+    ) : (
+      <HuePicker
+        hue={hue}
+        saturation={saturation}
+        onHue={(h) => {
+          onHue(h)
+          setPicking(null)
+        }}
+      />
+    )
 
   return (
     <>
@@ -161,38 +241,30 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                     <PartRow
                       key={r.key}
                       name={r.name}
-                      sub={r.sub}
+                      sub={r.tint ? `${r.sub} · ${r.tint}` : r.sub}
                       shown={shown}
                       color={r.color}
                       swatch={swatchesOn}
+                      clash={r.clashes.length ? explain(r.clashes[0], r.pi) : ''}
                       picking={picking === r.key}
                       onPick={() => setPicking(picking === r.key ? null : r.key)}
                       onToggle={(v) => toggleChains(r.chains, v)}
-                      hue={r.hue}
-                      saturation={a.saturation}
-                      onHue={(h) => {
-                        setHue(r.key, h)
-                        setPicking(null)
-                      }}
+                      picker={pickerFor(r.key, r.hue, (h) => setHue(r.key, h), a.saturation)}
                     />
                   )
                 })}
                 {info.ligands.length > 0 && (
                   <PartRow
                     name="Ligands"
-                    sub={info.ligands.slice(0, 6).join(', ') + (info.ligands.length > 6 ? '…' : '')}
+                    sub={ligandSub(info.ligands, colours)}
                     shown={a.showLigands}
-                    color={hueColor(a.ligandHue, a.saturation)}
+                    color={colours ? hex(colours.ligand) : hueColor(a.ligandHue, a.saturation)}
                     swatch={a.colorBy !== 'element'}
+                    clash={ligandClashes.length ? explain(ligandClashes[0], -1) : ''}
                     picking={picking === 'ligand'}
                     onPick={() => setPicking(picking === 'ligand' ? null : 'ligand')}
                     onToggle={(v) => update((x) => ({ ...x, showLigands: v }))}
-                    hue={a.ligandHue}
-                    saturation={a.saturation}
-                    onHue={(h) => {
-                      update((x) => ({ ...x, ligandHue: h }))
-                      setPicking(null)
-                    }}
+                    picker={pickerFor('ligand', a.ligandHue, (h) => update((x) => ({ ...x, ligandHue: h })), a.saturation, true)}
                   />
                 )}
                 {info.lipids.length > 0 && (
@@ -200,17 +272,21 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                     name={info.lipids.every((c) => DETERGENTS.has(c)) ? 'Detergents' : 'Lipids'}
                     sub={info.lipids.slice(0, 6).join(', ') + (info.lipids.length > 6 ? '…' : '')}
                     shown={a.showLipids}
-                    color={hueColor(a.lipidHue, a.lipidSaturation)}
+                    color={colours ? hex(colours.lipid) : hueColor(a.lipidHue, a.lipidSaturation)}
                     swatch={a.colorBy !== 'element'}
                     picking={picking === 'lipid'}
                     onPick={() => setPicking(picking === 'lipid' ? null : 'lipid')}
                     onToggle={(v) => update((x) => ({ ...x, showLipids: v }))}
-                    hue={a.lipidHue}
-                    saturation={a.lipidSaturation}
-                    onHue={(h) => {
-                      update((x) => ({ ...x, lipidHue: h }))
-                      setPicking(null)
-                    }}
+                    picker={
+                      <HuePicker
+                        hue={a.lipidHue}
+                        saturation={a.lipidSaturation}
+                        onHue={(h) => {
+                          update((x) => ({ ...x, lipidHue: h }))
+                          setPicking(null)
+                        }}
+                      />
+                    }
                   />
                 )}
                 {info.ions.length > 0 && (
@@ -218,17 +294,12 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                     name="Ions"
                     sub={info.ions.join(', ')}
                     shown={a.showIons}
-                    color={hueColor(a.ionHue, 0.85)}
+                    color={colours ? hex(colours.ion) : hueColor(a.ionHue, 0.85)}
                     swatch={a.colorBy !== 'element'}
                     picking={picking === 'ion'}
                     onPick={() => setPicking(picking === 'ion' ? null : 'ion')}
                     onToggle={(v) => update((x) => ({ ...x, showIons: v }))}
-                    hue={a.ionHue}
-                    saturation={0.85}
-                    onHue={(h) => {
-                      update((x) => ({ ...x, ionHue: h }))
-                      setPicking(null)
-                    }}
+                    picker={pickerFor('ion', a.ionHue, (h) => update((x) => ({ ...x, ionHue: h })), 0.85, true)}
                   />
                 )}
                 {info.water > 0 && (
@@ -263,33 +334,58 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
           </Section>
 
           <Section title="Colours">
+            <div className="label-row">Colours from</div>
+            <Seg label="Colours from" full options={PALETTES} value={a.palette} onChange={(v) => update((x) => ({ ...x, palette: v, saturation: v === 'roles' ? strengthOf(x) : x.saturation }))} />
+            <div className="label-row">Colour by</div>
             <Seg label="Colour by" full options={COLOR_BY.map((c) => ({ ...c }))} value={a.colorBy} onChange={(v) => update((x) => ({ ...x, colorBy: v }))} />
-            {a.colorBy === 'single' && (
-              <div className="hues" style={{ paddingLeft: 0, marginTop: 8 }}>
-                {DEFAULT_HUES.map((h) => (
-                  <button
-                    key={h}
-                    type="button"
-                    className="hue"
-                    aria-label={`Hue ${h}`}
-                    aria-pressed={a.singleHue === h}
-                    data-tip={`Draw everything in this colour (hue ${h}°).`}
-                    style={{ background: hueColor(h, a.saturation) }}
-                    onClick={() => update((x) => ({ ...x, singleHue: h }))}
-                  />
-                ))}
-              </div>
-            )}
-            {Object.keys(a.hueOverrides).length > 0 && (
+            {a.colorBy === 'single' &&
+              (roles ? (
+                <div className="hues" style={{ paddingLeft: 0, marginTop: 8 }}>
+                  {FAMILIES.map((f) => {
+                    const on = (a.picks.single ?? tenthsKey(FAMILIES[0].main)) === tenthsKey(f.main)
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        className="hue"
+                        aria-label={f.name}
+                        aria-pressed={on}
+                        data-tip={`Draw every protein and nucleic acid in ${f.name.toLowerCase()}.`}
+                        style={{ background: hex(tone(f.main, strengthOf(a))) }}
+                        onClick={() => setPick('single', f.main)}
+                      />
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="hues" style={{ paddingLeft: 0, marginTop: 8 }}>
+                  {DEFAULT_HUES.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      className="hue"
+                      aria-label={`Hue ${h}`}
+                      aria-pressed={a.singleHue === h}
+                      data-tip={`Draw everything in this colour (hue ${h}°).`}
+                      style={{ background: hueColor(h, a.saturation) }}
+                      onClick={() => update((x) => ({ ...x, singleHue: h }))}
+                    />
+                  ))}
+                </div>
+              ))}
+            {colours && a.colorBy !== 'element' && <ColourCheckLine colours={colours} appearance={a} update={update} partName={partName} />}
+            {handPicked > 0 && (
               <div className="row two">
                 <span className="muted" style={{ fontSize: 'var(--step--1)' }}>
-                  {Object.keys(a.hueOverrides).length} colour{Object.keys(a.hueOverrides).length > 1 ? 's' : ''} chosen by hand
+                  {handPicked} colour{handPicked > 1 ? 's' : ''} chosen by hand
                 </span>
-                <Button small tip="Go back to the standard colours for every part." onClick={() => update((x) => ({ ...x, hueOverrides: {} }))}>
+                <Button small tip="Go back to the standard colours for every part." onClick={() => update((x) => ({ ...x, hueOverrides: {}, picks: {} }))}>
                   Reset colours
                 </Button>
               </div>
             )}
+            <div className="label-row">Preview as</div>
+            <Seg label="Preview as" full options={SEE_AS} value={seeAs} onChange={onSeeAs} />
           </Section>
 
           {structure.assemblies.length > 0 && (
@@ -324,18 +420,25 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
   )
 }
 
+/** Ligand codes for the parts table, with the ones drawn in their own colour (haem, chlorophyll) named. */
+function ligandSub(codes: string[], colours: Colours | null): string {
+  const text = codes.slice(0, 6).join(', ') + (codes.length > 6 ? '…' : '')
+  const own = colours ? codes.filter((c) => colours.known.has(c)) : []
+  return own.length ? `${text} · ${own.join(', ')} in ${own.length > 1 ? 'their' : 'its'} own colour` : text
+}
+
 function PartRow(p: {
   name: string
   sub: string
   shown: boolean
   color: string
   swatch: boolean
+  /** Why the part's colour is too close to a part it touches; empty if it isn't. */
+  clash?: string
   picking?: boolean
-  hue?: number
-  saturation?: number
   onPick?: () => void
   onToggle: (v: boolean) => void
-  onHue?: (h: number) => void
+  picker?: ReactNode
 }) {
   return (
     <>
@@ -350,9 +453,10 @@ function PartRow(p: {
             <button
               type="button"
               className="swatch-btn"
-              aria-label={`Colour of ${p.name}`}
+              aria-label={`Colour of ${p.name}${p.clash ? `: ${p.clash}` : ''}`}
               aria-expanded={p.picking}
-              data-tip="Choose this part’s colour."
+              data-clash={p.clash ? '' : undefined}
+              data-tip={p.clash ? `${p.clash} Click to choose another colour.` : p.color === 'transparent' ? 'Not drawn. Choose the colour it will have.' : 'Choose this part’s colour.'}
               style={{ background: p.color }}
               onClick={p.onPick}
             />
@@ -367,26 +471,125 @@ function PartRow(p: {
           </div>
         </td>
       </tr>
-      {p.picking && p.onHue && (
+      {p.picking && p.picker && (
         <tr>
           <td colSpan={3} style={{ borderTop: 0 }}>
-            <div className="hues">
-              {[...DEFAULT_HUES, 120].map((h) => (
-                <button
-                  key={h}
-                  type="button"
-                  className="hue"
-                  aria-label={`Hue ${h}`}
-                  aria-pressed={p.hue === h}
-                  data-tip={`Hue ${h}°.`}
-                  style={{ background: hueColor(h, p.saturation ?? 0.6) }}
-                  onClick={() => p.onHue!(h)}
-                />
-              ))}
-            </div>
+            {p.picker}
           </td>
         </tr>
       )}
     </>
+  )
+}
+
+/** The 12 hues of the file-order colours, as before 0.5.0. */
+function HuePicker({ hue, saturation, onHue }: { hue?: number; saturation: number; onHue: (h: number) => void }) {
+  return (
+    <div className="hues">
+      {[...DEFAULT_HUES, 120].map((h) => (
+        <button key={h} type="button" className="hue" aria-label={`Hue ${h}`} aria-pressed={hue === h} data-tip={`Hue ${h}°.`} style={{ background: hueColor(h, saturation) }} onClick={() => onHue(h)} />
+      ))}
+    </div>
+  )
+}
+
+/**
+ * The roles system's picker: each family's four tints (two families to a row), then Auto, White and Grey. A tint
+ * that would leave the part too close to one it touches, once the others have moved round it, is marked, and its
+ * tip says which part and for whom; it can still be chosen.
+ */
+function TintPicker({
+  strength,
+  appearance: a,
+  colours,
+  pickKey,
+  explain,
+  onPick,
+}: {
+  strength: number
+  appearance: Appearance
+  colours: Colours
+  pickKey: string
+  explain: (k: ColourCheck) => string
+  onPick: (t: Tenths | null) => void
+}) {
+  // One trial solve per tint, worked out again only when the drawing's colours or the choices change, and just
+  // after the picker opens, so it opens at once even for a complex of fifty chains.
+  const trials = useDeferredValue(useMemo(() => ({ a, colours, pickKey }), [a, colours, pickKey]), null)
+  const tints = useMemo(() => pickerTints(strength).map((x) => ({ ...x, clash: trials ? trialPick(trials.a, trials.colours, trials.pickKey, x.t) : [] })), [strength, trials])
+  const current = a.picks[pickKey]
+  const button = (x: (typeof tints)[number]) => {
+    const why = x.clash.length ? explain(x.clash[0]) : ''
+    const context = x.family === 'context' ? ' A part in white or grey reads as context, behind the coloured ones.' : ''
+    return (
+      <button
+        key={x.name}
+        type="button"
+        className="hue"
+        aria-label={why ? `${x.name}: ${why}` : x.name}
+        aria-pressed={current === tenthsKey(x.t)}
+        data-clash={why ? '' : undefined}
+        data-tip={`${x.name}.${why ? ` ${why}` : ''}${context}`}
+        style={{ background: hex(x.rgb) }}
+        onClick={() => onPick(x.t)}
+      />
+    )
+  }
+  return (
+    <div className="tints">
+      <div className="tint-grid">{tints.filter((x) => x.family !== 'context').map(button)}</div>
+      <div className="tint-extra">
+        <button type="button" className="btn small" aria-pressed={!current} data-tip="Let the colour system choose, from the part’s role and what it touches." onClick={() => onPick(null)}>
+          Auto
+        </button>
+        {tints.filter((x) => x.family === 'context').map(button)}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * How well the parts that touch are told apart: all of them, or the worst pair and a way to fix it. Grayscale is
+ * noted apart: Goodsell's own pictures often give two parts the same lightness.
+ */
+function ColourCheckLine({ colours, appearance: a, update, partName }: { colours: Colours; appearance: Appearance; update: (change: (a: Appearance) => Appearance) => void; partName: (pi: number) => string }) {
+  const { clashes, gray } = colourProblems(colours)
+  const pairs = colours.checks.length
+  if (!pairs) return null
+  const rule =
+    'Parts that touch differ by at least 0.08 in OKLab, four times the smallest difference most people see, and copies of one molecule by 0.045; they are checked again with red–green colour blindness simulated (Machado and others 2009). Ligands stand apart by 0.12, as small marks need more.'
+  if (!clashes.length)
+    return (
+      <p className="panel-hint colour-check" data-tip={`${rule} Grayscale is checked too, as a preference: Goodsell’s own pictures often give two parts the same lightness.`}>
+        {pairs} touching pair{pairs > 1 ? 's' : ''}, all told apart
+        {gray.length ? `; ${gray.length} alike in grayscale` : ''}.
+      </p>
+    )
+  const worst = [...clashes].sort((x, y) => Math.min(x.d.normal, x.d.colourBlind) - Math.min(y.d.normal, y.d.colourBlind))[0]
+  const names = worst.what === 'ligand' ? `the ligands and ${partName(worst.a)}` : `${partName(worst.a)} and ${partName(worst.b)}`
+  // The fewest hand picks to drop for no failing pair to hold one: the colour system chooses round the rest.
+  const kept = fixPicks(a, colours)
+  const dropped = Object.keys(a.picks).filter((k) => !(k in kept)).length
+  return (
+    <div className="colour-check">
+      <p className="panel-hint warn" data-tip={rule} role="status">
+        {clashes.length} of {pairs} touching pair{pairs > 1 ? 's' : ''} too close: {names}, {whoFails(worst)}.
+      </p>
+      {colours.palette === 'classic' ? (
+        <Button small tip="Give the colours from Goodsell’s roles instead, which keep touching parts apart." onClick={() => update((x) => ({ ...x, palette: 'roles' }))}>
+          Use roles
+        </Button>
+      ) : (
+        <Button
+          small
+          tip={`Let the colour system choose again for ${dropped === 1 ? 'one colour' : `${dropped} colours`} you chose, the fewest it takes; your other choices stay.`}
+          disabled={!dropped}
+          disabledTip="No colour chosen by hand is in these pairs: with this many parts touching, the families have run out of tints far enough apart. Colour by molecule, or draw some parts in white or grey as context, to need fewer colours."
+          onClick={() => update((x) => ({ ...x, picks: fixPicks(x, colours) }))}
+        >
+          Fix colours
+        </Button>
+      )}
+    </div>
   )
 }

@@ -2,6 +2,7 @@
 // Old files keep opening: every section is merged over today's defaults, so fields added later get their defaults,
 // and unknown or wrongly typed fields are dropped rather than breaking the app.
 import { DEFAULT_APPEARANCE, type Appearance } from '../molecule/appearance'
+import { parseTenths } from '../molecule/palette'
 import { cloneRecipe, FILLS, PRESETS, type Fill, type PresetId, type Recipe } from '../illustrate/recipe'
 import { DEFAULT_EMPHASIS, type Emphasis, type Highlight } from '../molecule/highlight'
 import type { ViewState } from '../render/renderer'
@@ -136,6 +137,10 @@ export function parseProject(text: string): OpenedProject {
   const appearance = merge(base.appearance, raw.appearance)
   appearance.colorBy = oneOf(appearance.colorBy, ['molecule', 'chain', 'single', 'element'], base.appearance.colorBy)
   appearance.representation = oneOf(appearance.representation, ['spacefill', 'molecular', 'gaussian', 'cartoon', 'tube', 'pipes', 'ballstick', 'sticks'], base.appearance.representation)
+  // Projects from before 0.5.0 have no palette: they keep the earlier colours, as they were drawn.
+  const rawLook = isObject(raw.appearance) ? raw.appearance : {}
+  appearance.palette = rawLook.palette === undefined ? 'classic' : oneOf(appearance.palette, ['roles', 'classic'], base.appearance.palette)
+  appearance.picks = readPicks(rawLook.picks)
   const recipe = merge(base.recipe, raw.recipe)
   recipe.lines = oneOf(recipe.lines, ['drawing', 'illustrate'], base.recipe.lines)
   // Files from before 0.4.0 have no fill: their style's own (Black and white became white), else colour.
@@ -217,6 +222,14 @@ function oneOf<T extends string>(value: T, allowed: T[], fallback: T): T {
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+/** Colours chosen by hand: keys as the app writes them, values as Illustrate's tenths ("5,6,10"). */
+function readPicks(value: unknown): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!isObject(value)) return out
+  for (const [k, v] of Object.entries(value)) if (/^(entity:\d+|chain:.{1,4}|single|ligand|ion)$/.test(k) && typeof v === 'string' && parseTenths(v)) out[k] = v
+  return out
 }
 
 /**

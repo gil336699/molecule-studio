@@ -1,5 +1,7 @@
 // Residues the user picks out, drawn in a colour of their own and named by a callout (src/lib/callouts.ts draws
 // those). A highlight names its residue as the file does: author chain, residue number and insertion code.
+import { difference, hsvToRgb, type RGB } from './colour'
+import { RULES } from './palette'
 import type { Structure } from './structure'
 
 export interface Highlight {
@@ -71,10 +73,34 @@ export function findResidue(s: Structure, chain: string, resSeq: number, insCode
 }
 
 /** The highlight for the residue of atom `i`, with a hue not yet used. */
-export function highlightFor(s: Structure, i: number, used: Highlight[]): Highlight {
+export function highlightFor(s: Structure, i: number, used: Highlight[], avoid: RGB[] = []): Highlight {
   const taken = new Set(used.map((h) => h.hue))
-  const hue = HIGHLIGHT_HUES.find((h) => !taken.has(h)) ?? HIGHLIGHT_HUES[used.length % HIGHLIGHT_HUES.length]
+  const free = HIGHLIGHT_HUES.filter((h) => !taken.has(h))
+  // A highlight has to stand out from what it sits on (its chain's colour, the ligands'), as an accent does.
+  const apart = (h: number) => apartFrom(h, avoid)
+  const hue = free.find((h) => apart(h) >= RULES.accent) ?? free.sort((x, y) => apart(y) - apart(x))[0] ?? HIGHLIGHT_HUES[used.length % HIGHLIGHT_HUES.length]
   return { chain: s.chains[s.chain[i]].id, resSeq: s.resSeq[i], insCode: s.insCode[i] ? String.fromCharCode(s.insCode[i]) : '', label: '', hue, callout: true }
+}
+
+/**
+ * How far a highlight hue stands from the colours under it: the worse of normal and colour-blind vision, the
+ * colour-blind one's lower rule allowed for, as in palette. Infinity with nothing to avoid.
+ */
+export function apartFrom(hue: number, avoid: RGB[]): number {
+  return Math.min(
+    Infinity,
+    ...avoid.map((c) => {
+      const d = difference(hsvToRgb(hue, HIGHLIGHT_SATURATION, 1), c)
+      return Math.min(d.normal, d.colourBlind + 0.03)
+    }),
+  )
+}
+
+/** The next highlight hue after `hue` that stands apart from `avoid`, or simply the next if none does. */
+export function nextHighlightHue(hue: number, avoid: RGB[]): number {
+  const at = HIGHLIGHT_HUES.indexOf(hue)
+  const order = HIGHLIGHT_HUES.map((_, k) => HIGHLIGHT_HUES[(at + 1 + k) % HIGHLIGHT_HUES.length]).filter((h) => h !== hue)
+  return order.find((h) => apartFrom(h, avoid) >= RULES.accent) ?? order[0]
 }
 
 /** The highlight's text: its own label, else the residue's name and number. */

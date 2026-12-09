@@ -1,6 +1,6 @@
 // The Look tab: the drawing style, what the lines emphasise and how heavy they are, the shadows, and the colours.
 import { DEEP_FOR, DETAIL_NAMES, DETAILS, PRESETS, type Detail, type Fill, type PresetId, type Recipe } from '../illustrate/recipe'
-import type { Appearance } from '../molecule/appearance'
+import { ROLES_STRENGTH, strengthOf, type Appearance } from '../molecule/appearance'
 import { Button, Check, Section, Seg, Slider } from './controls'
 
 interface Props {
@@ -170,11 +170,17 @@ export function LookPanel({ recipe: r, preset, basePreset, onPreset, update, app
         />
         <Slider
           label="Strength"
-          tip={r.fill === 'white' ? 'The fill is white, so only highlighted residues show colour, at their own strength.' : 'How strong the colours are (HSV saturation). 60 % was measured on the pastels of the PDB-101 HDAC picture.'}
+          tip={
+            r.fill === 'white'
+              ? 'The fill is white, so only highlighted residues show colour, at their own strength.'
+              : a.palette === 'roles'
+                ? 'How strong the colours are (HSV saturation). Measured on 61 Molecule of the Month pictures, most illustrated by Goodsell, the main colours sit between 30 and 60 %, 50 % in the middle; the tints are made for that range. Ligands and ions are drawn 25 points stronger.'
+                : 'How strong the colours are (HSV saturation). 60 % was measured on the pastels of the PDB-101 HDAC picture.'
+          }
           disabled={r.fill === 'white'}
-          value={a.saturation}
-          min={0.15}
-          max={1}
+          value={a.palette === 'roles' ? strengthOf(a) : a.saturation}
+          min={a.palette === 'roles' ? ROLES_STRENGTH.min : 0.15}
+          max={a.palette === 'roles' ? ROLES_STRENGTH.max : 1}
           step={0.05}
           format={(v) => `${Math.round(v * 100)} %`}
           onChange={(v) => updateAppearance((x) => ({ ...x, saturation: v }))}

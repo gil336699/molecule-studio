@@ -1,8 +1,10 @@
 // What the panels show about a molecule, worked out once per file: its parts (molecules and chains), the legend,
 // the text shown on hover, and its size along its own axes. Plain TypeScript, so it can be tested.
 import type { Fill } from '../illustrate/recipe'
-import { groupHue, hsvToRgb, type Appearance, type DrawList } from '../molecule/appearance'
+import { buildDrawList, hsvToRgb, type Appearance, type Colours, type DrawList } from '../molecule/appearance'
+import type { RGB } from '../molecule/colour'
 import { HIGHLIGHT_SATURATION, highlightLabel, MUTED, type Emphasis } from '../molecule/highlight'
+import { knownLigand } from '../molecule/palette'
 import { tidyName } from '../molecule/pdb'
 import { DETERGENTS, KIND, KIND_NAMES, type Structure } from '../molecule/structure'
 
@@ -22,8 +24,11 @@ export interface ChainInfo {
 export interface MoleculeInfo {
   title: string
   chains: ChainInfo[]
-  /** Molecules (entities) with polymer chains, in file order, with their chains. */
-  entities: { index: number; name: string; chains: ChainInfo[] }[]
+  /**
+   * Molecules (entities) with polymer chains, in file order, with their chains. Two molecules of one name are told
+   * apart by their chains ("DNA, chain I"); `base` is the name without them, for rows that name the chain anyway.
+   */
+  entities: { index: number; name: string; chains: ChainInfo[]; base: string }[]
   ligands: string[]
   /** Lipid and detergent codes. */
   lipids: string[]
@@ -64,7 +69,8 @@ export function describeMolecule(s: Structure): MoleculeInfo {
     if (!c.polymer) continue
     let e = entities.find((x) => x.index === c.entity)
     if (!e) {
-      e = { index: c.entity, name: shortName(tidyName(s.entities[c.entity]?.name || `Chain ${c.id}`)), chains: [] }
+      const name = shortName(tidyName(s.entities[c.entity]?.name || `Chain ${c.id}`))
+      e = { index: c.entity, name, chains: [], base: name }
       entities.push(e)
     }
     e.chains.push(c)
@@ -89,11 +95,11 @@ export function shortName(name: string): string {
   return name
 }
 
-const hex = (rgb: [number, number, number]) => '#' + rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
+export const hex = (rgb: RGB) => '#' + rgb.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')
 
 /** The colour a molecule or chain is drawn in (its non-carbon atoms), as #rrggbb. */
-export function partColor(s: Structure, a: Appearance, chainIndex: number): string {
-  return hex(hsvToRgb(groupHue(s, a, chainIndex), a.saturation, 1))
+export function partColor(colours: Colours, chainIndex: number): string {
+  return hex(colours.chain[chainIndex])
 }
 
 export function hueColor(hue: number, saturation: number): string {
@@ -112,9 +118,9 @@ const ELEMENT_LEGEND: [string, string, string][] = [
  * The legend: what each colour in the picture is, for what is shown. Highlighted residues follow: by number when
  * they have balloons, by name when they have no callout (a note or label already names them on the drawing).
  */
-export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance, emphasis?: Emphasis, fill: Fill = 'colour'): LegendRow[] {
+export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance, emphasis?: Emphasis, fill: Fill = 'colour', colours: Colours = buildDrawList(s, a).colours): LegendRow[] {
   // A white fill shows no colour but the highlights', so only they need a key.
-  const rows = fill === 'white' ? [] : baseRows(s, info, a)
+  const rows = fill === 'white' ? [] : baseRows(s, info, a, colours)
   if (!emphasis) return rows
   // Muted colours, as drawn: paler toward white.
   if (emphasis.mute)
@@ -133,7 +139,7 @@ export function legendRows(s: Structure, info: MoleculeInfo, a: Appearance, emph
   return rows
 }
 
-function baseRows(s: Structure, info: MoleculeInfo, a: Appearance): LegendRow[] {
+function baseRows(s: Structure, info: MoleculeInfo, a: Appearance, colours: Colours): LegendRow[] {
   const rows: LegendRow[] = []
   const shown = (c: ChainInfo) => !a.hiddenChains.includes(c.id)
   if (a.colorBy === 'element') {
@@ -146,30 +152,45 @@ function baseRows(s: Structure, info: MoleculeInfo, a: Appearance): LegendRow[] 
     const visible = info.entities.filter((e) => e.chains.some(shown))
     const has = (k: number) => visible.some((e) => e.chains.some((c) => shown(c) && c.kinds[k] > 0))
     const name = visible.length === 1 ? visible[0].name : !has(KIND.nucleic) ? 'Proteins' : !has(KIND.protein) ? 'Nucleic acids' : 'Protein and nucleic acid'
-    if (visible.length) rows.push({ name, colors: [hueColor(a.singleHue, a.saturation)] })
+    const first = visible[0]?.chains.find(shown)
+    if (first) rows.push({ name, colors: [partColor(colours, first.index)] })
   } else if (a.colorBy === 'chain') {
     // One row per molecule, with a swatch for each of its chains, so a complex of 21 chains keeps a short legend.
     for (const e of info.entities) {
       const visible = e.chains.filter(shown)
       if (!visible.length) continue
       const ids = visible.map((c) => c.id)
-      rows.push({ name: `${e.name}, chain${ids.length > 1 ? 's' : ''} ${chainList(ids)}`, colors: visible.map((c) => partColor(s, a, c.index)) })
+      rows.push({
+        name: `${e.base}, chain${ids.length > 1 ? 's' : ''} ${chainList(ids)}`,
+        short: ids.length > 1 ? `${e.base}, ${ids.length} chains` : undefined,
+        colors: visible.map((c) => partColor(colours, c.index)),
+      })
     }
   } else {
     for (const e of info.entities) {
       const visible = e.chains.filter(shown)
-      if (visible.length) rows.push({ name: e.name, colors: [partColor(s, a, visible[0].index)] })
+      if (visible.length) rows.push({ name: e.name, colors: [partColor(colours, visible[0].index)] })
     }
   }
-  if (a.showLigands && info.ligands.length) rows.push({ name: ligandRow(s, info.ligands), colors: [hueColor(a.ligandHue, a.saturation)] })
-  if (a.showLipids && info.lipids.length) rows.push({ name: lipidRow(s, info.lipids), colors: [hueColor(a.lipidHue, a.lipidSaturation)] })
-  if (a.showIons && info.ions.length) rows.push({ name: `Ion${info.ions.length > 1 ? 's' : ''} ${listNames(info.ions)}`, colors: [hueColor(a.ionHue, 0.85)] })
+  if (a.showLigands && info.ligands.length) {
+    // Ligands with a colour of their own (haem red, chlorophyll green) get a row each; the rest share the accent.
+    const own = info.ligands.filter((c) => colours.known.has(c))
+    const rest = info.ligands.filter((c) => !colours.known.has(c))
+    const named = new Map<string, string[]>()
+    for (const c of own) named.set(knownLigand(c)!.name, [...(named.get(knownLigand(c)!.name) ?? []), c])
+    for (const [name, codes] of named) rows.push({ name: `${name} (${codes.join(', ')})`, colors: [hex(colours.known.get(codes[0])!.other)] })
+    if (rest.length) rows.push({ name: ligandRow(s, rest), colors: [hex(colours.ligand)] })
+  }
+  if (a.showLipids && info.lipids.length) rows.push({ name: lipidRow(s, info.lipids), colors: [hex(colours.lipid)] })
+  if (a.showIons && info.ions.length) rows.push({ name: `Ion${info.ions.length > 1 ? 's' : ''} ${listNames(info.ions)}`, colors: [hex(colours.ion)] })
   if (a.showWater && info.water) rows.push({ name: 'Water', colors: ['#b8cce6'] })
   return rows
 }
 
 export interface LegendRow {
   name: string
+  /** The name for a sheet too narrow for it: the chains counted, not listed ("Histone H4, 12 chains"). */
+  short?: string
   /** One swatch, or one per chain when chains have their own colours. */
   colors: string[]
   /** A callout's balloon number, drawn before the swatch. */

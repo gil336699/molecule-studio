@@ -347,3 +347,20 @@ input.color { width: 44px; height: var(--target); border: var(--rule) solid var(
 .highlights .check { grid-area: callout; }
 .highlights li > .btn:nth-last-child(2) { grid-area: face; }
 .highlights li > .btn:last-child { grid-area: drop; justify-self: end; min-width: 28px; }
+
+/* the colour system's picker, its marks, and the on-screen preview's filters */
+.see-as-filters { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+.hue, .swatch-btn { position: relative; }
+/* A colour too close to a part it touches: a dot at the chip's corner, so it reads without colour. */
+.hue[data-clash]::after, .swatch-btn[data-clash]::after { content: ""; position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 0 1.5px var(--paper); }
+.tints { padding: 2px 0 4px 30px; }
+.tint-grid { display: grid; grid-template-columns: repeat(8, var(--target)); }
+.tint-extra { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.tint-extra .btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+@media (pointer: coarse) {
+  .tint-grid { grid-template-columns: repeat(4, var(--target)); }
+}
+.colour-check { margin-top: 8px; }
+div.colour-check { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+div.colour-check .panel-hint { flex: 1 1 12rem; }
+.panel-hint.warn { color: var(--red); }

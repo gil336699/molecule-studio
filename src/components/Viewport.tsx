@@ -4,6 +4,7 @@
 // once, as still pictures, and clicking one opens it.
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { DrawList } from '../molecule/appearance'
+import { seeAsMatrix, type SeeAs } from '../molecule/colour'
 import type { DrawingView } from '../molecule/axes'
 import { cloneRecipe, type Recipe } from '../illustrate/recipe'
 import { MoleculeRenderer, type Quality, type ViewState } from '../render/renderer'
@@ -53,13 +54,15 @@ interface Props {
   onOpenView: (view: DrawingView) => void
   onEngineError: (message: string) => void
   children?: ReactNode
+  /** An on-screen preview of the colours as a colour-blind reader or a grayscale print sees them; exports don't change. */
+  seeAs?: SeeAs
 }
 
 const TURN_PER_PX = 0.008
 const SETTLE_MS = 180
 
 export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(props, ref) {
-  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children } = props
+  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children, seeAs = 'drawn' } = props
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const setCanvas = useRef<HTMLCanvasElement>(null)
@@ -91,13 +94,13 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     const box = drawnBox(l, v.rotation)
     const c = s.layout === 'single' ? notes(v.rotation) : undefined
     const planes = planesInView(l.membrane, v.rotation)
-    return { box, callouts: c, planes, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 }, callouts: c, planes }) }
+    return { box, callouts: c, planes, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: rows, callouts: c, planes }) }
   }, [])
 
   const updateMarks = useCallback(() => {
     const l = listRef.current
     if (!l || !l.count) return setOverlay(null)
-    const { sheet: s, options: o, legend: rows, title: info } = latest.current
+    const { sheet: s, options: o, title: info } = latest.current
     const { box, plan, callouts: c, planes } = planFor(view.current)
     if (s.layout === 'set') return setOverlay({ plan, items: [] })
     const scale = view.current.scale
@@ -107,7 +110,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       pictureHeight: plan.picture.h,
       unit: plan.screenUnit,
       sheet: s,
-      legend: rows,
+      legend: plan.legend,
       title: titleCells(info, scaleLabel(scale * plan.zoom, o), localDate()),
       stacked: plan.stacked,
       single: { box, scale, pan: plan.pan, planes },
@@ -265,7 +268,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       const { plan } = planFor(view.current)
       const p = plan.picture
       const su = plan.screenUnit
-      const set = layoutCells(list, axes, p.w, p.h, su, latest.current.sheet.legend ? legendSize(latest.current.legend) : undefined)
+      const set = layoutCells(list, axes, p.w, p.h, su, legendSize(plan.legend))
       setSetBusy(true)
       const screenRecipe = cloneRecipe(recipe)
       // Images count lines in their own pixels; these are device pixels, so the lines keep their screen weight.
@@ -301,14 +304,14 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         tile.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0)
         ctx.drawImage(tile, Math.round((p.x + cell.x) * dpr), Math.round((p.y + cell.y) * dpr))
       }
-      const { sheet: s, options: o, legend: rows, title: info } = latest.current
+      const { sheet: s, options: o, title: info } = latest.current
       const items = overlayItems({
         width: plan.rect.w,
         height: plan.rect.h,
         pictureHeight: p.h,
         unit: su,
         sheet: s,
-        legend: rows,
+        legend: plan.legend,
         title: titleCells(info, scaleLabel(set.scale * plan.zoom, o), localDate()),
         stacked: false,
         set,
@@ -337,7 +340,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
           sheet: s,
           options: o,
           recipe: r,
-          legend: s.legend ? legendSize(rows) : { w: 0, h: 0 },
+          legend: rows,
           callouts: s.layout === 'single' ? notes(rotation) : undefined,
         })
         view.current = { rotation, pan: fit.pan, scale: clampScale(fit.scale) }
@@ -358,14 +361,19 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     changed.current(fitTo(view.current.rotation))
   }, [shapeKey, layout, fitTo])
 
-  // Highlights and legend rows grow a crop; once it no longer fits the stage, fit it again. Only then, so zooming in
-  // to look closer is left alone, and only for a crop, whose print doesn't depend on the zoom.
+  // Highlights, legend rows and larger lettering grow a crop; once it no longer fits the stage, fit it again. Only
+  // then, so zooming in to look closer is left alone, and only for a crop, whose print doesn't depend on the zoom.
   const roomKey = useRef({ geometry: '', key: '' })
   useEffect(() => {
     if (!listRef.current || !listRef.current.count || layout !== 'single' || options.shape !== 'molecule') return
-    // What sizes the crop's margins: the legend's rows and the callouts' text. A new colour alone leaves it.
+    // What sizes the crop's margins: the legend's rows, the callouts' text, and the lettering against the paper's
+    // width (which also fits the legend's names). A new colour alone leaves it.
     const c = callouts(view.current.rotation)
-    const key = JSON.stringify([sheet.legend ? legend.map((r) => r.name + (r.number ?? '')) : [], c ? [c.style, c.anchors.map((a) => a.label)] : []])
+    const key = JSON.stringify([
+      sheet.legend ? legend.map((r) => r.name + (r.number ?? '')) : [],
+      c ? [c.style, c.anchors.map((a) => a.label)] : [],
+      options.unit === 'px' ? [] : [options.lettering, options.width, options.unit],
+    ])
     const last = roomKey.current
     roomKey.current = { geometry: geometryKey, key }
     // A new molecule (or new atoms shown) is fitted by its own opening: the view here may still be the last one's.
@@ -373,7 +381,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     const r = planFor(view.current).plan.rect
     const s = size.current
     if (r.x < -0.5 || r.y < -0.5 || r.x + r.w > s.width + 0.5 || r.y + r.h > s.height + 0.5) changed.current(fitTo(view.current.rotation))
-  }, [legend, callouts, sheet.legend, layout, options.shape, geometryKey, planFor, fitTo])
+  }, [legend, callouts, sheet.legend, layout, options.shape, options.unit, options.lettering, options.width, geometryKey, planFor, fitTo])
 
   const nudge = useCallback(
     (kind: 'turn' | 'move' | 'zoom', dx: number, dy: number) => {
@@ -515,7 +523,21 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   }
 
   return (
-    <div className="stage" ref={stage} data-moving={moving || undefined} data-picking={(picking && layout === 'single') || undefined}>
+    <div
+      className="stage"
+      ref={stage}
+      data-moving={moving || undefined}
+      data-picking={(picking && layout === 'single') || undefined}
+      data-see-as={seeAs === 'drawn' ? undefined : seeAs}
+      style={seeAs === 'drawn' ? undefined : { filter: `url(#see-as-${seeAs})` }}
+    >
+      <svg className="see-as-filters" width="0" height="0" aria-hidden="true">
+        {(['deutan', 'gray'] as const).map((v) => (
+          <filter key={v} id={`see-as-${v}`}>
+            <feColorMatrix type="matrix" values={seeAsMatrix(v)} />
+          </filter>
+        ))}
+      </svg>
       <canvas
         ref={canvas}
         tabIndex={0}

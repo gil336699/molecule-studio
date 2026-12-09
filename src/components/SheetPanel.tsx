@@ -23,6 +23,8 @@ interface Props {
   scaleText: string
   /** Whether the molecule has a membrane to mark, and if not, why. */
   membrane: { has: boolean; why: string }
+  /** Parts that touch and are too close in colour, said before an export; empty if none. */
+  colourWarning: string
 }
 
 const LINE_WEIGHTS: { value: string; label: string }[] = [
@@ -68,7 +70,7 @@ function NumberRow({ id, label, tip, value, min, step, onChange, children }: { i
   )
 }
 
-export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, onUse, onSize, plan, exporting, canExport, onExport, onSaveProject, scaleText, membrane }: Props) {
+export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, onUse, onSize, plan, exporting, canExport, onExport, onSaveProject, scaleText, membrane, colourWarning }: Props) {
   const toggle = (k: 'dimensions' | 'membrane' | 'scaleBar' | 'legend' | 'titleBlock') => (v: boolean) => updateSheet((x) => ({ ...x, [k]: v }))
   const setUnit = (unit: Unit) =>
     updateOptions((x) => (x.unit === unit ? x : { ...x, unit, width: convert(x.width, x.unit, unit, x.dpi), height: convert(x.height, x.unit, unit, x.dpi) }))
@@ -116,6 +118,11 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, o
         {!problem && plan?.notice && (
           <p className="status warn" role="status">
             {plan.notice}
+          </p>
+        )}
+        {!problem && colourWarning && (
+          <p className="status warn" role="status">
+            {colourWarning}
           </p>
         )}
         {exporting !== null && (

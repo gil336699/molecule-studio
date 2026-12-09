@@ -46,14 +46,14 @@ export function planExport(req: Pick<SheetRequest, 'list' | 'recipe' | 'view' | 
     sheet: req.sheet,
     options: req.options,
     recipe: req.recipe,
-    legend: req.sheet.legend ? legendSize(req.legend) : { w: 0, h: 0 },
+    legend: req.legend,
     callouts: req.callouts,
   })
 }
 
 /** Pixels per ångström in the export. */
-export function exportScale(plan: SheetPlan, view: ViewState, sheet: SheetOptions, list: DrawList, axes: number[][], legend: LegendRow[]): number {
-  return sheet.layout === 'set' ? setCells(list, axes, plan.width, plan.pictureHeight, plan.unit, sheet.legend ? legendSize(legend) : undefined).scale : view.scale * plan.zoom
+export function exportScale(plan: SheetPlan, view: ViewState, sheet: SheetOptions, list: DrawList, axes: number[][]): number {
+  return sheet.layout === 'set' ? setCells(list, axes, plan.width, plan.pictureHeight, plan.unit, legendSize(plan.legend)).scale : view.scale * plan.zoom
 }
 
 const MIME = { png: 'image/png', tiff: 'image/tiff', svg: 'image/svg+xml' } as const
@@ -115,7 +115,7 @@ export async function buildSheet(req: SheetRequest, plan: SheetPlan): Promise<It
   const passes = o.format === 'svg' && o.layers ? [1, 2, 3, 4] : [0]
   const date = localDate()
   if (sheet.layout === 'set') {
-    const set = setCells(list, req.axes, width, ph, u, sheet.legend ? legendSize(req.legend) : undefined)
+    const set = setCells(list, req.axes, width, ph, u, legendSize(plan.legend))
     let done = 0
     for (const c of set.cells) {
       const pw = Math.max(1, Math.round(c.w))
@@ -134,7 +134,7 @@ export async function buildSheet(req: SheetRequest, plan: SheetPlan): Promise<It
       pictures.forEach((picture, k) => items.push({ t: 'image', layer: PASS_LAYER[passes[k]], x: Math.round(c.x), y: Math.round(c.y), w: pw, h: pht, picture }))
     }
     const title = titleCells(req.title, scaleLabel(set.scale, o), date)
-    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: req.legend, title, stacked: plan.stacked, set }))
+    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: plan.legend, title, stacked: plan.stacked, set }))
   } else {
     const scale = req.view.scale * plan.zoom
     const pictures = await renderer.renderLayers({
@@ -151,7 +151,7 @@ export async function buildSheet(req: SheetRequest, plan: SheetPlan): Promise<It
     const box = drawnBox(list, req.view.rotation)
     const planes = planesInView(list.membrane, req.view.rotation)
     const title = titleCells(req.title, scaleLabel(scale, o), date)
-    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: req.legend, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan, planes }, callouts: req.callouts }))
+    items.push(...overlayItems({ width, height, pictureHeight: ph, unit: u, sheet, legend: plan.legend, title, stacked: plan.stacked, single: { box, scale, pan: plan.pan, planes }, callouts: req.callouts }))
   }
   return items
 }

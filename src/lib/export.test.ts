@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { PRESETS, cloneRecipe } from '../illustrate/recipe'
 import { chooseSize, chooseUse, SIZES, sizeOf } from './exportPresets'
 import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, SCHEMA, type ExportOptions, type SheetOptions } from './project'
-import { fitView, legendSize, overlayItems, planSheet, setCells, titleCells, type PlanInput } from './sheetLayout'
+import { fitLegend, fitView, legendSize, overlayItems, planSheet, setCells, titleCells, type PlanInput } from './sheetLayout'
 import { encodeTiff } from './tiff'
 import { sheetMarks } from './marks'
 import { measureText, type Item } from './scene'
@@ -16,7 +16,7 @@ const rows = [{ name: 'Histone deacetylase 8', colors: ['#3366cc'] }]
 
 function input(o: Partial<ExportOptions>, sheet: Partial<SheetOptions> = {}, view = { scale: 10, pan: [0, 0] as [number, number] }): PlanInput {
   const s = { ...DEFAULT_SHEET, ...sheet }
-  return { stage, view, box, sheet: s, options: { ...DEFAULT_EXPORT, ...o }, recipe, legend: s.legend ? legendSize(rows) : { w: 0, h: 0 } }
+  return { stage, view, box, sheet: s, options: { ...DEFAULT_EXPORT, ...o }, recipe, legend: rows }
 }
 
 describe('export plan', () => {
@@ -68,18 +68,18 @@ describe('export plan', () => {
   it('puts the scale bar over the legend when the legend leaves no room beside it', () => {
     const wide = [{ name: 'A very long molecule name that fills most of a narrow column', colors: ['#000'] }]
     const base = input({ shape: 'molecule', unit: 'mm', width: 85 })
-    expect(planSheet({ ...base, legend: legendSize(wide) }).stacked).toBe(true)
-    expect(planSheet({ ...base, legend: legendSize(rows), options: { ...base.options, width: 180 } }).stacked).toBe(false)
+    expect(planSheet({ ...base, legend: wide }).stacked).toBe(true)
+    expect(planSheet({ ...base, legend: rows, options: { ...base.options, width: 180 } }).stacked).toBe(false)
   })
 
   it('advises a larger export when a drawing set’s legend leaves its views small, without stopping it', () => {
     const many = Array.from({ length: 8 }, (_, k) => ({ name: `Residue ${k + 1}`, colors: ['#3366cc'] }))
     const base = input({ shape: 'view', unit: 'mm', width: 85, dpi: 300 }, { layout: 'set', titleBlock: false })
-    const small = planSheet({ ...base, legend: legendSize(many) })
+    const small = planSheet({ ...base, legend: many })
     expect(small.problem).toBeNull()
     expect(small.notice).toMatch(/views are small/)
-    expect(planSheet({ ...base, legend: legendSize(rows) }).notice).toBeNull()
-    expect(planSheet({ ...base, options: { ...base.options, width: 400 }, legend: legendSize(many) }).notice).toBeNull()
+    expect(planSheet({ ...base, legend: rows }).notice).toBeNull()
+    expect(planSheet({ ...base, options: { ...base.options, width: 400 }, legend: many }).notice).toBeNull()
   })
 
   it('says so when a drawing set is too small for its views, rather than failing', () => {
@@ -361,12 +361,13 @@ describe('narrow sheets and long thin molecules', () => {
   it('fits the molecule clear of a long legend in a fixed frame, and leaves it where it was when they miss', () => {
     const many = Array.from({ length: 16 }, (_, k) => ({ name: `Region ${k + 1}, bases ${k * 20 + 1}-${k * 20 + 20} [sense]`, colors: ['#3366cc'] }))
     const sheet = { ...DEFAULT_SHEET, legend: true, scaleBar: true, dimensions: true }
-    const base = { ...input({ shape: 'fixed', unit: 'mm', width: 260, height: 110, dpi: 300, lettering: 7 }, sheet), box: duplex, legend: legendSize(many) }
+    const base = { ...input({ shape: 'fixed', unit: 'mm', width: 260, height: 110, dpi: 300, lettering: 7 }, sheet), box: duplex, legend: many }
     const view = fitView(base)
     const plan = planSheet({ ...base, view })
     const s = plan.screenUnit
-    const legendTop = plan.picture.y + plan.picture.h - (16 + base.legend.h) * s
-    const legendRight = plan.picture.x + (16 + base.legend.w) * s
+    const drawn = legendSize(plan.legend)
+    const legendTop = plan.picture.y + plan.picture.h - (16 + drawn.h) * s
+    const legendRight = plan.picture.x + (16 + drawn.w) * s
     const left = stage.width / 2 + (duplex.minX - view.pan[0]) * view.scale
     const right = stage.width / 2 + (duplex.maxX - view.pan[0]) * view.scale
     const bottom = stage.height / 2 - (duplex.minY - view.pan[1]) * view.scale
@@ -374,8 +375,105 @@ describe('narrow sheets and long thin molecules', () => {
     expect(right).toBeLessThanOrEqual(plan.picture.x + plan.picture.w)
     // A one-row legend under a round molecule misses it: the fit is the plain one.
     const round = { ...input({ shape: 'fixed', unit: 'mm', width: 180, height: 180, dpi: 300 }, sheet), box: { minX: -30, maxX: 30, minY: -30, maxY: 30 } }
-    const plain = fitView({ ...round, sheet: { ...sheet, legend: false }, legend: { w: 0, h: 0 } })
+    const plain = fitView({ ...round, sheet: { ...sheet, legend: false }, legend: [] })
     expect(fitView(round)).toEqual(plain)
+  })
+})
+
+describe('legends too wide for their frame', () => {
+  const twelve = Array.from({ length: 12 }, (_, k) => `#${(48 + k * 16).toString(16)}66cc`)
+  // 6HKT coloured by chain, as the app lists it: four histones of twelve chains each, and the two DNA strands.
+  const histones = [
+    ['Histone H3.1', 'A, E, a, e, K, O, k, o, U, Y, u, y'],
+    ['Histone H4', 'B, F, b, f, L, P, l, p, V, Z, v, z'],
+    ['Histone H2A type 1-B/E', 'C, G, c, g, M, Q, m, q, W, 0, w, 2'],
+    ['Histone H2B type 1-J', 'D, H, d, h, N, R, n, r, X, 1, x, 3'],
+  ].map(([name, chains]) => ({ name: `${name}, chains ${chains}`, short: `${name}, 12 chains`, colors: twelve }))
+  const array = [
+    ...histones,
+    // A row that fits on its own: it counts its chains with the others, so the legend reads as one table.
+    { name: 'Linker histone, chains S, T', short: 'Linker histone, 2 chains', colors: twelve.slice(0, 2) },
+    { name: 'DNA (1122-MER), chain I', colors: ['#cc6633'] },
+    { name: 'DNA (1122-MER), chain J', colors: ['#cc6633'] },
+  ]
+  // How far right an item reaches, in its frame's px.
+  const right = (it: Item) =>
+    it.t === 'rect' ? it.x + it.w : it.t === 'circle' ? it.cx + it.r : it.t === 'line' ? Math.max(it.x1, it.x2) : it.t === 'text' ? it.x + measureText(it.text, it.size, it.font, it.weight) : 0
+  const drawnLegend = (plan: ReturnType<typeof planSheet>, base: PlanInput, view: { scale: number; pan: [number, number] }) =>
+    overlayItems({
+      width: plan.width,
+      height: plan.height,
+      pictureHeight: plan.pictureHeight,
+      unit: plan.unit,
+      sheet: base.sheet,
+      legend: plan.legend,
+      title: [],
+      stacked: plan.stacked,
+      single: { box: base.box, scale: view.scale * plan.zoom, pan: plan.pan },
+    }).filter((i) => i.layer === 'Legend')
+
+  it('counts the chains in every row of a chain-coloured legend on a one-column crop, inside the frame', () => {
+    const base = { ...input({ shape: 'molecule', unit: 'mm', width: 85, dpi: 600, lettering: 7 }), legend: array }
+    const view = fitView(base)
+    const plan = planSheet({ ...base, view })
+    const drawn = drawnLegend(plan, base, view)
+    expect(drawn.length).toBeGreaterThan(0)
+    for (const it of drawn) expect(right(it)).toBeLessThanOrEqual(plan.width - 16 * plan.unit + 0.5)
+    expect(plan.legend.map((r) => r.name)).toEqual([
+      'Histone H3.1, 12 chains',
+      'Histone H4, 12 chains',
+      'Histone H2A type 1-B/E, 12 chains',
+      'Histone H2B type 1-J, 12 chains',
+      'Linker histone, 2 chains',
+      'DNA (1122-MER), chain I',
+      'DNA (1122-MER), chain J',
+    ])
+    expect(plan.notice).toBeNull()
+  })
+
+  it('lists every chain when the frame has room for them', () => {
+    const base = { ...input({ shape: 'molecule', unit: 'mm', width: 180, dpi: 600, lettering: 7 }), legend: array }
+    const plan = planSheet({ ...base, view: fitView(base) })
+    expect(plan.legend.map((r) => r.name)).toEqual(array.map((r) => r.name))
+  })
+
+  it('cuts a name still too long for the frame short, and says how to show it whole', () => {
+    const long = [{ name: 'Glyceraldehyde-3-phosphate dehydrogenase of a thermophilic archaeon, recombinant', colors: ['#3366cc'] }]
+    const base = { ...input({ shape: 'molecule', unit: 'mm', width: 50, dpi: 600, lettering: 7 }), legend: long }
+    const plan = planSheet({ ...base, view: fitView(base) })
+    const name = plan.legend[0].name
+    expect(name.endsWith('…')).toBe(true)
+    expect(long[0].name.startsWith(name.slice(0, -1))).toBe(true)
+    expect(legendSize(plan.legend).w).toBeLessThanOrEqual(plan.width / plan.unit - 32 + 0.5)
+    expect(plan.notice).toMatch(/cut short.*lettering smaller/)
+  })
+
+  it('leaves no comma before the ellipsis of a cut name', () => {
+    // Room for the twelve swatches and "Histone H4," with its ellipsis, not for the count after it.
+    const h4 = histones[1]
+    const room = legendSize([{ ...h4, name: '' }]).w + measureText('Histone H4,…', 12, 'sans') + 1
+    expect(fitLegend([h4], room).rows[0].name).toBe('Histone H4…')
+  })
+
+  it('keeps the legend inside a fixed frame in px on a phone’s stage, where the lettering follows the screen', () => {
+    const base = { ...input({ shape: 'fixed', unit: 'px', width: 1328, height: 531 }), stage: { width: 375, height: 640 }, legend: array }
+    const view = fitView(base)
+    const plan = planSheet({ ...base, view })
+    const drawn = drawnLegend(plan, base, view)
+    expect(drawn.length).toBeGreaterThan(0)
+    for (const it of drawn) expect(right(it)).toBeLessThanOrEqual(plan.width - 16 * plan.unit + 0.5)
+    expect(plan.notice).toMatch(/cut short.*wider window/)
+  })
+
+  it('fits a drawing set’s legend across its sheet', () => {
+    const base = { ...input({ shape: 'view', unit: 'mm', width: 85, dpi: 300, lettering: 7 }, { layout: 'set', titleBlock: false }), legend: array }
+    const plan = planSheet(base)
+    const band = (legendSize(plan.legend).h + 28) * plan.unit
+    const drawn = overlayItems({ width: plan.width, height: plan.height, pictureHeight: plan.pictureHeight, unit: plan.unit, sheet: base.sheet, legend: plan.legend, title: [], stacked: false, set: { cells: [], scale: 1, band } }).filter(
+      (i) => i.layer === 'Legend',
+    )
+    expect(drawn.length).toBeGreaterThan(0)
+    for (const it of drawn) expect(right(it)).toBeLessThanOrEqual(plan.width - 14 * plan.unit + 0.5)
   })
 })
 

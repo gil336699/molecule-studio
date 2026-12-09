@@ -11,7 +11,7 @@ import { layoutSet } from './drawingSet'
 import { cutAway, drawnBox, viewBox, type Spheres } from './marks'
 import { PLANE_ROOM, planeItems, planesInView, type Planes } from './membraneMarks'
 import { DEFAULT_EXPORT, DEFAULT_SHEET, type SheetOptions } from './project'
-import { legendSize, overlayItems, planSheet, type PlanInput } from './sheetLayout'
+import { overlayItems, planSheet, type PlanInput } from './sheetLayout'
 import type { Item } from './scene'
 
 const FRONT: [number, number, number, number] = [0, 0, 0, 1]
@@ -89,7 +89,7 @@ describe('the room a crop keeps for the planes', () => {
   const planes: Planes = { outer: 15, inner: -15, sided: true, planes: 'core' }
   const plan = (p: Planes | null, sheet: Partial<SheetOptions> = {}) => {
     const s = { ...DEFAULT_SHEET, ...sheet }
-    const input: PlanInput = { stage: { width: 1000, height: 700 }, view: { scale: 10, pan: [0, 0] }, box, sheet: s, options: { ...DEFAULT_EXPORT, shape: 'molecule', unit: 'px' }, recipe, legend: legendSize([]), planes: p }
+    const input: PlanInput = { stage: { width: 1000, height: 700 }, view: { scale: 10, pan: [0, 0] }, box, sheet: s, options: { ...DEFAULT_EXPORT, shape: 'molecule', unit: 'px' }, recipe, legend: [], planes: p }
     return planSheet(input).rect
   }
 

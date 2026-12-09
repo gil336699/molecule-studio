@@ -1,7 +1,8 @@
 // Molecule Studio: a drawing sheet in the style of gil336699.github.io, with the molecule in the drawing space, the
 // controls down the right as a title block of sections, and a strip of views under the drawing.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { buildDrawList, DEFAULT_APPEARANCE, type Appearance } from './molecule/appearance'
+import { buildDrawList, colourProblems, DEFAULT_APPEARANCE, type Appearance } from './molecule/appearance'
+import type { SeeAs } from './molecule/colour'
 import { REP_NAMES, type RepGeometry } from './molecule/representation'
 import { buildInWorker, stopRepresentation } from './worker/repClient'
 import { faceRotation, principalAxes, viewRotation } from './molecule/axes'
@@ -69,6 +70,8 @@ export default function App() {
   const [sheet, setSheet] = useState<SheetOptions>(DEFAULT_SHEET)
   const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT)
   const [emphasis, setEmphasis] = useState<Emphasis>(() => structuredClone(DEFAULT_EMPHASIS))
+  /** How the drawing is previewed on screen (not saved, not exported). */
+  const [seeAs, setSeeAs] = useState<SeeAs>('drawn')
   const [pickingResidues, setPickingResidues] = useState(false)
   /** The highlight the residue view faces, by its index. */
   const [faced, setFaced] = useState(0)
@@ -164,11 +167,17 @@ export default function App() {
     [list, membrane, structure],
   )
   const legend = useMemo(() => {
-    if (!doc) return []
+    if (!doc || !list) return []
     // A drawing set draws no callouts, so its legend names every highlighted residue.
     const e = sheet.layout === 'set' ? { ...emphasis, highlights: emphasis.highlights.map((h) => ({ ...h, callout: false })) } : emphasis
-    return legendRows(doc.structure, doc.info, appearance, e, recipe.fill)
-  }, [doc, appearance, emphasis, sheet.layout, recipe.fill])
+    return legendRows(doc.structure, doc.info, appearance, e, recipe.fill, list.colours)
+  }, [doc, list, appearance, emphasis, sheet.layout, recipe.fill])
+  // Exports say so when parts that touch are too close in colour (a white fill shows no colours but the highlights').
+  const colourWarning = useMemo(() => {
+    if (!list || recipe.fill === 'white') return ''
+    const n = colourProblems(list.colours).clashes.length
+    return n ? `${n} touching pair${n > 1 ? 's are' : ' is'} too close in colour: see Colours in the Molecule tab.` : ''
+  }, [list, recipe.fill])
   /** The callouts for a view turned by `rotation`: where each points, and how they are drawn. */
   const calloutsFor = useCallback(
     (rotation: readonly [number, number, number, number]) => (structure && viewList ? { anchors: calloutAnchors(structure, viewList, rotation, emphasis.highlights), style: emphasis.style } : undefined),
@@ -331,6 +340,7 @@ export default function App() {
           ...a,
           hiddenChains: [],
           hueOverrides: {},
+          picks: {},
           assembly: sample?.assembly && s.assemblies.some((x) => x.id === sample.assembly) ? sample.assembly : '',
           // A simulation's salt is part of its water: it starts hidden with it.
           showIons: !s.solventIons,
@@ -531,7 +541,7 @@ export default function App() {
     () => (viewList ? planExport({ list: viewList, recipe, view, stage: frame, sheet, options: exportOptions, legend, callouts: calloutsFor(view.rotation) }) : null),
     [viewList, recipe, view, frame, sheet, exportOptions, legend, calloutsFor],
   )
-  const exportPxPerA = plan && viewList && axes ? exportScale(plan, view, sheet, viewList, axes, legend) : 0
+  const exportPxPerA = plan && viewList && axes ? exportScale(plan, view, sheet, viewList, axes) : 0
   const scaleText = scaleLabel(exportPxPerA, exportOptions)
   const title = info?.title ?? 'No molecule open'
   const facedLabel = structure && emphasis.highlights[faced] ? highlightLabel(structure, emphasis.highlights[faced]) : ''
@@ -755,7 +765,7 @@ export default function App() {
       const key = residueKey(structure.chains[structure.chain[i]].id, structure.resSeq[i], ins)
       updateEmphasis((e) => {
         const at = e.highlights.findIndex((h) => residueKey(h.chain, h.resSeq, h.insCode) === key)
-        return { ...e, highlights: at >= 0 ? e.highlights.filter((_, k) => k !== at) : [...e.highlights, highlightFor(structure, i, e.highlights)] }
+        return { ...e, highlights: at >= 0 ? e.highlights.filter((_, k) => k !== at) : [...e.highlights, highlightFor(structure, i, e.highlights, [list.colours.chain[structure.chain[i]], list.colours.ligand])] }
       })
     },
     [structure, list, updateEmphasis],
@@ -869,6 +879,7 @@ export default function App() {
               onViewChange={onViewChange}
               onOpenView={(v) => showView(v)}
               onEngineError={onEngineError}
+              seeAs={seeAs}
             >
               {!doc && busy && <div className="note mono">{status?.text}</div>}
               {dragging && <div className="drop">Drop a PDB, mmCIF or project file to open it</div>}
@@ -949,6 +960,9 @@ export default function App() {
                   onFetch={fetchId}
                   onOpenFile={() => fileInput.current?.click()}
                   building={repBuilding}
+                  colours={list?.colours ?? null}
+                  seeAs={seeAs}
+                  onSeeAs={setSeeAs}
                 />
               )}
               {tab === 'molecule' && structure && info && (
@@ -956,6 +970,7 @@ export default function App() {
                   key={doc?.serial}
                   structure={structure}
                   info={info}
+                  colours={list?.colours ?? null}
                   emphasis={emphasis}
                   update={updateEmphasis}
                   picking={pickingResidues}
@@ -978,6 +993,7 @@ export default function App() {
                   onExport={() => void doExport()}
                   onSaveProject={() => void saveProject()}
                   scaleText={scaleText}
+                  colourWarning={colourWarning}
                   membrane={{
                     has: !!membrane,
                     why: structure?.membrane

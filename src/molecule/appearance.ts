@@ -2,19 +2,31 @@
 // subunit (for subunit outlines) and residue number (for residue outlines). Copies of a biological assembly
 // are expanded here.
 //
-// Colours follow the rule measured on the reference picture, PDB-101's HDAC plate in Goodsell's style: each
-// molecule has one hue, its non-carbon atoms at 60 % saturation and full value, its carbon atoms a little lighter
-// (saturation x 0.8). The HDAC8 in the plate measures (100, 124, 252) and (130, 156, 252), which this rule gives
-// within 3 levels.
+// Colours come from the colour system (see palette): Goodsell's roles, families and tints, chosen so that parts
+// which touch stay apart. Projects from before 0.5.0 keep the earlier colours ('classic'): one of 12 hues per
+// molecule in the order of the file, at 60 % saturation, as measured on PDB-101's HDAC plate.
+import { difference, hsvToRgb, type RGB } from './colour'
+import { sceneOf } from './contacts'
 import { HIGHLIGHT_SATURATION, highlightOfAtoms, MUTED, type Emphasis } from './highlight'
 import type { Membrane } from './membrane'
+import { carbonOf, FAMILIES, fromTenths, judge, parseTenths, RULES, solve, tenthsKey, tone, type Check, type Palette, type Scene, type Tenths } from './palette'
 import type { RepGeometry, RepKind } from './representation'
 import { BEAD_RADIUS, KIND, type Structure } from './structure'
 
+export { hsvToRgb }
+
 export type ColorBy = 'molecule' | 'chain' | 'single' | 'element'
+/** 'roles': Goodsell's roles, checked against what touches; 'classic': the 12 hues of 0.4, in file order. */
+export type PaletteKind = 'roles' | 'classic'
 
 export interface Appearance {
   colorBy: ColorBy
+  palette: PaletteKind
+  /**
+   * Colours chosen by hand for the roles system, as Illustrate's tenths ("5,6,10") at saturation 0.5: per molecule
+   * ("entity:0") or chain ("chain:A"), and "single", "ligand", "ion". White and grey draw a part as context.
+   */
+  picks: Record<string, string>
   /** Hues in degrees for molecules (or chains), in order of use. */
   hues: number[]
   /** Per molecule (entity) index or chain id, a hue chosen by hand. */
@@ -54,10 +66,12 @@ export const DEFAULT_HUES = [230, 28, 352, 50, 190, 272, 12, 205, 75, 312, 165, 
 
 export const DEFAULT_APPEARANCE: Appearance = {
   colorBy: 'molecule',
+  palette: 'roles',
+  picks: {},
   hues: DEFAULT_HUES,
   hueOverrides: {},
   singleHue: 230,
-  saturation: 0.6,
+  saturation: 0.5,
   carbonSaturation: 0.8,
   ligandHue: 120,
   ionHue: 48,
@@ -96,16 +110,6 @@ export function radiusOf(element: string): number {
     default:
       return 1.5
   }
-}
-
-export function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
-  const hh = (((h % 360) + 360) % 360) / 60
-  const c = v * s
-  const x = c * (1 - Math.abs((hh % 2) - 1))
-  const m = v - c
-  const [r, g, b] =
-    hh < 1 ? [c, x, 0] : hh < 2 ? [x, c, 0] : hh < 3 ? [0, c, x] : hh < 4 ? [0, x, c] : hh < 5 ? [x, 0, c] : [c, 0, x]
-  return [r + m, g + m, b + m]
 }
 
 /** Element colours in the same pastel family, for "Colour by element". */
@@ -147,7 +151,142 @@ export interface DrawList {
   cutCenter?: [number, number, number]
   /** How the atoms are drawn, when not as spacefill: which spheres show, at what size, and a mesh. */
   rep?: RepGeometry
+  /** The colours given, with the checks on them, for the legend, the parts table and the export warning. */
+  colours: Colours
 }
+
+/** The colours a drawing gets, and how well touching parts are told apart. */
+export interface Colours {
+  palette: PaletteKind
+  /** Per chain (by index): the colour of its non-carbon atoms; carbon is `carbonOf` it. */
+  chain: RGB[]
+  ligand: RGB
+  known: Palette['known']
+  ion: RGB
+  lipid: RGB
+  lipidCarbon: RGB
+  /** The parts and which of them touch; `partOfChain` maps chain index to part, -1 for none drawn. */
+  scene: Scene
+  partOfChain: number[]
+  /** Per part: its tint's name ("Blue 2", "White", "Chosen") in the roles system, empty in classic. */
+  names: string[]
+  checks: Check[]
+}
+
+/**
+ * The roles system's range of strength: Goodsell's Molecule of the Month pictures, measured on 61 of them, sit
+ * between 0.31 and 0.61 (10th to 90th percentile), 0.51 in the middle. Its tints are made for that range.
+ */
+export const ROLES_STRENGTH = { min: 0.3, max: 0.6 }
+/** The strength the roles system draws at: the appearance's, held to its range. */
+export const strengthOf = (a: Appearance) => Math.min(ROLES_STRENGTH.max, Math.max(ROLES_STRENGTH.min, a.saturation))
+
+/** Accent strength (ligands, ions): stronger than the parts, as small marks need a bigger difference. */
+export const accentStrength = (a: Appearance) => Math.min(0.85, strengthOf(a) + 0.25)
+
+/** The hand pick for a key, read as tenths, or null. */
+export const pickOf = (a: Appearance, key: string): Tenths | null => (a.picks[key] ? parseTenths(a.picks[key]) : null)
+
+/** The colours for a drawing, from its geometry (positions with assembly copies) and its appearance. */
+export function coloursOf(s: Structure, a: Appearance, g: { count: number; position: Float32Array; atom: Uint32Array }): Colours {
+  const { scene, partOfChain } = sceneOf(s, a, g)
+  const chain: RGB[] = s.chains.map(() => [1, 1, 1])
+  const lipidPick = hsvToRgb(a.lipidHue, a.lipidSaturation, 1)
+  // Lipid carbon at its own share of the saturation: low values draw white tails under coloured heads.
+  const lipidCarbonOf = (c: RGB) => carbonOf(c, a.lipidCarbon)
+  if (a.palette === 'classic' || a.colorBy === 'element') {
+    s.chains.forEach((_, ci) => (chain[ci] = hsvToRgb(groupHue(s, a, ci), a.saturation, 1)))
+    const colours = scene.parts.map((_, pi) => chain[partOfChain.indexOf(pi)])
+    const checks: Check[] = []
+    if (a.colorBy !== 'element' && a.colorBy !== 'single')
+      for (const k of scene.touches.keys()) {
+        const [x, y] = k.split('-').map(Number)
+        const d = difference(colours[x], colours[y])
+        checks.push({ a: x, b: y, what: 'parts', name: '', d, fails: judge(d, scene.parts[x].group === scene.parts[y].group ? RULES.tint : RULES.touch) })
+      }
+    return { palette: 'classic', chain, ligand: hsvToRgb(a.ligandHue, a.saturation, 1), known: new Map(), ion: hsvToRgb(a.ionHue, 0.85, 1), lipid: lipidPick, lipidCarbon: lipidCarbonOf(lipidPick), scene, partOfChain, names: scene.parts.map(() => ''), checks }
+  }
+  const p = solveFor(a, scene)
+  partOfChain.forEach((pi, ci) => {
+    if (pi >= 0) chain[ci] = p.colours[pi]
+  })
+  const ionPick = pickOf(a, 'ion')
+  const ion = ionPick ? tone(ionPick, accentStrength(a)) : p.ion
+  // The default pale yellow gives way to pale grey when a part is yellow; a lipid colour chosen by hand stays.
+  const lipid = a.lipidHue === DEFAULT_APPEARANCE.lipidHue && a.lipidSaturation === DEFAULT_APPEARANCE.lipidSaturation ? p.lipid : lipidPick
+  const checks = a.colorBy === 'single' ? p.checks.filter((c) => c.what !== 'parts') : p.checks
+  return { palette: 'roles', chain, ligand: p.ligand, known: p.known, ion, lipid, lipidCarbon: lipidCarbonOf(lipid), scene, partOfChain, names: p.names, checks }
+}
+
+/** The roles system's answer for a scene, with the hand picks of `a` held fixed. */
+function solveFor(a: Appearance, scene: Scene): Palette {
+  const picks = new Map<number, Tenths>()
+  scene.parts.forEach((p, i) => {
+    const t = pickOf(a, p.key)
+    if (t) picks.set(i, t)
+  })
+  if (a.colorBy === 'single') {
+    const one = pickOf(a, 'single') ?? FAMILIES[0].main
+    scene.parts.forEach((_, i) => picks.set(i, one))
+  }
+  const ligandPick = pickOf(a, 'ligand')
+  return solve(scene, { strength: strengthOf(a), picks, ligand: ligandPick ?? undefined })
+}
+
+/**
+ * What choosing tint `t` for `key` (a part's key, or "ligand") would leave too close, once the parts not chosen by
+ * hand have moved round it: the failing checks that involve it, in normal vision or for colour-blind readers.
+ */
+export function trialPick(a: Appearance, c: Colours, key: string, t: Tenths): Check[] {
+  if (c.palette !== 'roles') return []
+  const p = solveFor({ ...a, picks: { ...a.picks, [key]: tenthsKey(t) } }, c.scene)
+  const pi = c.scene.parts.findIndex((x) => x.key === key)
+  const bad = (k: Check) => k.fails.some((f) => f !== 'gray')
+  if (key === 'ligand') return p.checks.filter((k) => k.what === 'ligand' && bad(k))
+  return pi < 0 || a.colorBy === 'single' ? [] : p.checks.filter((k) => k.what === 'parts' && (k.a === pi || k.b === pi) && bad(k))
+}
+
+/**
+ * Fix colours: the hand picks to keep, dropping as few as it takes for no failing pair (normal vision or colour-blind)
+ * to hold one. Each round drops the pick whose loss leaves the fewest failures, the latest chosen on a tie.
+ */
+export function fixPicks(a: Appearance, c: Colours): Record<string, string> {
+  const picks = { ...a.picks }
+  if (c.palette !== 'roles') return picks
+  const failing = (p: Record<string, string>) => solveFor({ ...a, picks: p }, c.scene).checks.filter((k) => k.fails.some((f) => f !== 'gray') && (a.colorBy !== 'single' || k.what !== 'parts'))
+  const keysIn = (checks: Check[]) => {
+    const keys = new Set<string>()
+    for (const k of checks) {
+      if (k.what === 'ligand') keys.add('ligand')
+      for (const pi of [k.a, k.b]) if (pi >= 0) keys.add(c.scene.parts[pi].key)
+    }
+    return Object.keys(picks).filter((k) => keys.has(k) || (k === 'single' && checks.length > 0))
+  }
+  for (let round = 0; round < 64; round++) {
+    const keys = keysIn(failing(picks)).reverse()
+    if (!keys.length) break
+    let drop = keys[0]
+    let fewest = Infinity
+    for (const k of keys) {
+      const rest = { ...picks }
+      delete rest[k]
+      const n = failing(rest).length
+      if (n < fewest) {
+        fewest = n
+        drop = k
+      }
+    }
+    delete picks[drop]
+  }
+  return picks
+}
+
+/** The checks that fail in normal vision or for colour-blind readers; grayscale ones are told apart. */
+export function colourProblems(c: Colours): { clashes: Check[]; gray: Check[] } {
+  return { clashes: c.checks.filter((k) => k.fails.includes('normal') || k.fails.includes('colour-blind')), gray: c.checks.filter((k) => k.fails.length === 1 && k.fails[0] === 'gray') }
+}
+
+export { fromTenths }
 
 /** Hue for each molecule or chain, so the UI can show swatches that match the picture. */
 export function groupHue(s: Structure, a: Appearance, chainIndex: number): number {
@@ -212,26 +351,8 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
   const copy = new Uint16Array(count)
   const spot = new Uint8Array(count)
 
-  // Colours per chain, per carbon or not.
-  const chainColor = s.chains.map((_, ci) => {
-    const hue = groupHue(s, a, ci)
-    return {
-      other: hsvToRgb(hue, a.saturation, 1),
-      carbon: hsvToRgb(hue, a.saturation * a.carbonSaturation, 1),
-    }
-  })
-  const ligand = { other: hsvToRgb(a.ligandHue, a.saturation, 1), carbon: hsvToRgb(a.ligandHue, a.saturation * a.carbonSaturation, 1) }
-  const lipid = { other: hsvToRgb(a.lipidHue, a.lipidSaturation, 1), carbon: hsvToRgb(a.lipidHue, a.lipidSaturation * a.lipidCarbon, 1) }
-  const ion = hsvToRgb(a.ionHue, 0.85, 1)
-  const water: [number, number, number] = [0.72, 0.8, 0.9]
   const carbonIndex = s.elements.indexOf('C')
   const marked = emphasis && emphasis.highlights.length ? highlightOfAtoms(s, emphasis.highlights) : null
-  const marks = (emphasis?.highlights ?? []).map((h) => ({
-    other: hsvToRgb(h.hue, HIGHLIGHT_SATURATION, 1),
-    carbon: hsvToRgb(h.hue, HIGHLIGHT_SATURATION * a.carbonSaturation, 1),
-  }))
-  // Paler toward white: for colours of full value this is the same hue at a fraction of the saturation.
-  const pale = (c: [number, number, number]): [number, number, number] => [1 - (1 - c[0]) * MUTED, 1 - (1 - c[1]) * MUTED, 1 - (1 - c[2]) * MUTED]
 
   const subunitIds = new Map<number, number>()
   const subunits: [number, number][] = []
@@ -243,17 +364,6 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     if (!keep[i]) continue
     const ci = s.chain[i]
     const ops = opsOf(ci)
-    const k = s.kind[i]
-    const isC = s.element[i] === carbonIndex
-    let rgb: [number, number, number]
-    if (a.colorBy === 'element') rgb = ELEMENT_COLORS[s.elements[s.element[i]]] ?? [0.8, 0.8, 0.8]
-    else if (k === KIND.ligand) rgb = isC ? ligand.carbon : ligand.other
-    else if (k === KIND.lipid) rgb = isC ? lipid.carbon : lipid.other
-    else if (k === KIND.ion) rgb = ion
-    else if (k === KIND.water) rgb = water
-    else rgb = isC ? chainColor[ci].carbon : chainColor[ci].other
-    if (marked && marked[i] >= 0) rgb = isC ? marks[marked[i]].carbon : marks[marked[i]].other
-    else if (emphasis?.mute) rgb = pale(rgb)
     const r = (s.coarse ? BEAD_RADIUS : radiusOf(s.elements[s.element[i]])) * a.radiusScale
     for (let c = 0; c < ops.length; c++) {
       const m = ops[c]
@@ -273,10 +383,6 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
       if (y > max[1]) max[1] = y
       if (z > max[2]) max[2] = z
       radius[j] = r
-      color[j * 4] = Math.round(rgb[0] * 255)
-      color[j * 4 + 1] = Math.round(rgb[1] * 255)
-      color[j * 4 + 2] = Math.round(rgb[2] * 255)
-      color[j * 4 + 3] = 255
       if (marked && marked[i] >= 0) spot[j] = 1
       const key = c * nChains + ci
       let sid = subunitIds.get(key)
@@ -296,6 +402,10 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
     min = [0, 0, 0]
     max = [0, 0, 0]
   }
+  // Colours, now that the geometry is known: the colour system needs to know which parts touch.
+  const colours = coloursOf(s, a, { count, position, atom })
+  paint(s, a, colours, atom, count, color, carbonIndex, marked, emphasis)
+
   const center: [number, number, number] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
   let extent = 0
   for (let i = 0; i < count; i++) {
@@ -307,7 +417,39 @@ export function buildDrawList(s: Structure, a: Appearance, only?: Uint8Array, em
   }
   const membrane = s.membrane && !asm ? { ...s.membrane, center: [0, 1, 2].map((k) => s.membrane!.center[k] - center[k]) as [number, number, number] } : null
   const cutaway = a.cutaway && s.membrane?.planes === 'phosphate' ? cutawayOf(s, position, atom, copy, count) : null
-  return { count, position, radius, color, spot, subunit, residue, atom, copy, center, extent, subunits, membrane, ...cutaway }
+  return { count, position, radius, color, spot, subunit, residue, atom, copy, center, extent, subunits, membrane, ...cutaway, colours }
+}
+
+/** Writes each sphere's colour: its part's, a known ligand's own, an accent, a highlight's; paler when muted. */
+function paint(s: Structure, a: Appearance, c: Colours, atom: Uint32Array, count: number, color: Uint8Array, carbonIndex: number, marked: Int16Array | null, emphasis?: Emphasis) {
+  const water: RGB = [0.72, 0.8, 0.9]
+  const carbonSat = a.carbonSaturation
+  const chainCarbon = c.chain.map((x) => carbonOf(x, carbonSat))
+  const ligandCarbon = carbonOf(c.ligand, carbonSat)
+  const marks = (emphasis?.highlights ?? []).map((h) => ({ other: hsvToRgb(h.hue, HIGHLIGHT_SATURATION, 1), carbon: hsvToRgb(h.hue, HIGHLIGHT_SATURATION * carbonSat, 1) }))
+  // Paler toward white: for colours of full value this is the same hue at a fraction of the saturation.
+  const pale = (x: RGB): RGB => [1 - (1 - x[0]) * MUTED, 1 - (1 - x[1]) * MUTED, 1 - (1 - x[2]) * MUTED]
+  for (let j = 0; j < count; j++) {
+    const i = atom[j]
+    const k = s.kind[i]
+    const isC = s.element[i] === carbonIndex
+    let rgb: RGB
+    if (a.colorBy === 'element') rgb = ELEMENT_COLORS[s.elements[s.element[i]]] ?? [0.8, 0.8, 0.8]
+    else if (k === KIND.ligand) {
+      const own = c.known.get(s.resNames[s.resName[i]])
+      if (own) rgb = own.metal && s.elements[s.element[i]].toUpperCase() === own.metal.element ? own.metal.colour : isC ? own.carbon : own.other
+      else rgb = isC ? ligandCarbon : c.ligand
+    } else if (k === KIND.lipid) rgb = isC ? c.lipidCarbon : c.lipid
+    else if (k === KIND.ion) rgb = c.ion
+    else if (k === KIND.water) rgb = water
+    else rgb = isC ? chainCarbon[s.chain[i]] : c.chain[s.chain[i]]
+    if (marked && marked[i] >= 0) rgb = isC ? marks[marked[i]].carbon : marks[marked[i]].other
+    else if (emphasis?.mute) rgb = pale(rgb)
+    color[j * 4] = Math.round(rgb[0] * 255)
+    color[j * 4 + 1] = Math.round(rgb[1] * 255)
+    color[j * 4 + 2] = Math.round(rgb[2] * 255)
+    color[j * 4 + 3] = 255
+  }
 }
 
 /**

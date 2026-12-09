@@ -1,6 +1,6 @@
 # Molecule Studio
 
-Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights, whether the molecule is drawn as atoms, sticks, a cartoon or a surface. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Proteins, DNA, RNA, lipids and detergents each get their own colours, and a membrane protein is drawn level in its membrane, with the membrane's faces as phantom lines and the lipids in front cut away. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
+Draw any molecule from the Protein Data Bank as a technical illustration in your browser. It uses David Goodsell's flat colours and cone shadows, outlined with technical-drawing line weights, whether the molecule is drawn as atoms, sticks, a cartoon or a surface. You can add redline dimensions, a scale bar, a legend and a title block, and point out residues in a colour of their own with callouts that name them. Colours follow the roles Goodsell gives molecules, measured on 61 of his Molecule of the Month pictures, and parts that touch are kept apart, also for colour-blind readers. A membrane protein is drawn level in its membrane, with the membrane's faces as phantom lines and the lipids in front cut away. Choose what the drawing is for (a paper figure, a graphical abstract or slide, a design asset or a drawing sheet), and the stage frames exactly what the file will hold. Nothing is installed and nothing is uploaded: files are read and drawn on your own computer.
 
 **Live: https://gil336699.github.io/molecule-studio/**
 
@@ -122,6 +122,74 @@ Times are the worker's, in headless Chrome 158 (ANGLE on Metal) on an M1 Max; th
 
 *GroEL–GroES (1AON) in sticks, whole on the screen. With the lines fitted (left) the sticks keep their colour; with the line weight fixed (right) their outlines run together. Near-black pixels are 53 % of the drawing against 64 % in this picture (made at twice the screen's resolution), and 32 % against 69 % on a plain screen, where each stick is half as many pixels wide.*
 
+### Colours
+
+Colours come from **Goodsell's roles** (Molecule › Colours › Colours from: Roles). They are checked against what touches what in the drawing, so two parts that meet don't come out alike. Before 0.5.0, each molecule took the next of 12 hues in the order of the file, so neighbours could get close colours, and past twelve molecules the hues repeated.
+
+**What Goodsell does, measured.** The rules come from 61 pictures of PDB-101's Molecule of the Month, every fifth issue from 5 to 310, most of them illustrated by Goodsell. Illustrate only darkens a flat colour (shadows, outlines) or blends it toward the fog colour, and neither adds saturation. So the flat colours were read as the peaks of the lit pixels' hue and saturation. Checked on the HDAC plate, this method reads (105, 127, 255) where a direct measure gave (100, 124, 252).
+
+| Measured | Value |
+| --- | --- |
+| Colours on Illustrate's grid (RGB in tenths, one channel at 1.0) | 78 % of 188 colours, within a quarter of a tenth |
+| Saturation of the main colours | median 0.51; 10th to 90th percentile 0.31 to 0.61 |
+| Carbon | 0.80 of its molecule's saturation |
+| Colours per picture (each 2 % of it or more) | median 3, at most 7 |
+| Pairs of colours in one picture within 30° of hue | 121 of 263 (46 %): families of one hue |
+| White or grey parts, 5 % of the picture or more | 21 of 61 pictures |
+| Blue as the largest colour | 35 of 61 pictures |
+
+**The system.**
+
+- **Roles.**
+  - The largest protein is blue, the largest colour in 35 of the 61 pictures. DNA is orange and RNA red. In his paintings Goodsell keeps yellows, oranges and reds for nucleic acids ("CellSpace: Talking about Colors", 2020), and the Illustrate paper shows DNA orange beside blue histones (Goodsell, Autin and Olson 2019).
+  - Every other molecule takes a family of its own: green, red, yellow, violet, orange, magenta, then teal.
+  - Copies of one molecule, coloured by chain, take tints of one family. This follows the practice the Illustrate paper describes: similar shades for subunits within an assembly, larger differences for parts with different functions (Goodsell, Autin and Olson 2019).
+- **Tints on Illustrate's grid.** Every colour is RGB in tenths, as typed into Illustrate. A family has four tints, or up to six for a molecule with many copies.
+  - They step in lightness, which is the difference that survives colour blindness and a grayscale print.
+  - They are chosen by farthest-point search within the range measured in his pictures: OKLab lightness 0.62 to 0.95, and saturation 0.65 at most.
+- **What touches.** Two parts touch when at least 20 pairs of their heavy atoms are within 4.5 Å, assembly copies included.
+  - Above 250,000 spheres, the app compares one atom per residue instead (alpha carbons and phosphates within 8 Å, 3 pairs). Forced on for a check, this found all 40 of GroEL–GroES's contacts by chain and 2 more, and 178 of the 50-chain array's 179 and 3 more.
+  - The parts are coloured most constrained first: the main protein, then nucleic acids, then the part with the most neighbours already coloured.
+- **The rules**, in OKLab, where 0.02 is about one just-noticeable difference (CSS Color 4, gamut mapping):
+  - Touching molecules are at least 0.08 apart, and touching copies of one molecule at least 0.045. In the measured pictures the two closest colours are a median 0.073 apart, and 0.03 to 0.05 at the 10th percentile, depending on how small a colour still counts. The rules sit at or just above these, because his closest pair need not touch.
+  - Both are checked again with deuteranopia and protanopia simulated (Machado, Oliveira and Fernandes 2009), where 0.05 is enough.
+  - Ligands are at least 0.12 from the parts they touch, because small marks need a bigger difference than large areas: about 6 CIELAB units for a 2° square, but about 11 for a 0.33° one (Stone, Szafir and Setlur 2014).
+  - Grayscale (0.03 of lightness) is only a preference. Lightness alone keeps only about three colours clearly apart: Paul Tol's greyscale-safe scheme has three, plus white and black (Tol 2021). And Goodsell's own pictures often give two parts the same lightness.
+- **Known ligands keep their own colours**, unless one would blend into a part it touches:
+  - haem is red with a yellow iron, as in Illustrate's haemoglobin example (2hhb.inp);
+  - chlorophylls are green, flavins yellow and carotenoids orange.
+- **Accents.** The other ligands share an accent that stands apart from the parts they touch (green on a blue protein, as on the HDAC plate), and from the known ligands' colours. Ions take another accent.
+- **Strength** stays in the range measured in his pictures, 30 to 60 %, and is 50 % by default. Carbon is drawn at 0.8 of it, and ligands and ions 25 points stronger.
+
+**Guard rails.**
+
+- **Choosing a colour.** A part's swatch opens its choices:
+  - each family's four tints, two families to a row;
+  - Auto, which lets the system choose;
+  - White and Grey, which draw a part as context, as 21 of the 61 pictures have.
+
+  A tint marked with a red dot would leave the part too close to one it touches, even after the parts not chosen by hand have moved round it. Its tip names that part and says for whom it fails: every reader, normal vision, or red–green colour-blind readers. A marked tint can still be chosen.
+- **The colour check** under Colour by counts the touching pairs that are told apart, or names the worst pair. **Fix colours** lets the system choose again for the colours chosen by hand in the failing pairs. The Export panel says so too, without stopping the export.
+- **Preview as.** Red–green and Gray filter the view, but not exports, to show the drawing as a reader with deuteranopia or a grayscale print sees it.
+- **New highlights** take a hue that stands 0.12 from their chain's colour and the ligands'. Clicking a highlight's colour skips the hues that don't.
+- **File order** gives 0.4's colours: 12 hues in the order of the file, at 60 %. Projects saved before 0.5.0 open in them, with their own hues. If their touching parts clash, the check line offers Use roles.
+
+**In real cases**, as the app measures them (touching pairs too close, in normal vision / for colour-blind readers / in grayscale):
+
+| Molecule, coloured by | Touching pairs | 0.4 colours | Roles, 50 % | Roles, 60 % | Roles, 30 % |
+| --- | --- | --- | --- | --- | --- |
+| Crambin (1CRN) | 0 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 |
+| HDAC8 with trichostatin A (1T64) | 0 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 |
+| Haemoglobin (4HHB), chain | 5 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 |
+| Nucleosome (1KX5), molecule | 14 | 0/1/1 | 0/0/0 | 0/0/0 | 0/0/0 |
+| GroEL–GroES (1AON), chain | 40 | 0/0/2 | 0/1/0 | 0/1/1 | 0/2/3 |
+| Chromatin array of 50 chains (6HKT), molecule | 14 | 0/1/1 | 0/0/0 | 0/0/0 | 0/0/0 |
+| Chromatin array of 50 chains (6HKT), chain | 179 | 15/19/22 | 3/6/18 | 2/1/11 | 3/15/11 |
+
+Different molecules drawn in one colour went from 7 to 0 on GroEL–GroES by chain, and from 32 to 0 on the chromatin array by chain.
+
+The ligand accent stands 0.36 from HDAC8, 0.24 from haemoglobin by chain and 0.21 from GroEL–GroES by chain, in the worse of normal and colour-blind vision. Haem's own red stands 0.10 from the chains round it for colour-blind readers. Before, the ligand colour could land on a chain's own colour: it was 0.025 from a chain on haemoglobin and on GroEL–GroES by chain.
+
 ### Highlights and callouts
 
 A highlighted residue is drawn in a strong colour of its own (saturation 0.85, against the chains' pastels), its carbons paler as everywhere else. **Mute the rest** mixes every other atom 70 % of the way to white, in the legend too. Each highlight can have a callout:
@@ -178,14 +246,14 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | --- | --- | --- |
 | Molecule | Molecule | Samples, PDB ID and Fetch, Open a file |
 | | Draw as | Atoms: Spacefill, Ball and stick, Sticks. Backbone: Cartoon, Tube, Pipes. Surface: Molecular, Smooth |
-| | Parts | A row per molecule (or per chain): show, colour, name. Ligands, lipids or detergents, ions, water and hydrogens; Bilayer cutaway, for a protein in a simulated bilayer |
-| | Colours | By molecule, chain, one colour or element; single hue; reset colours |
+| | Parts | A row per molecule (or per chain): show, colour (its tint's name under it, a red dot if it is too close to a part it touches), name. Ligands, lipids or detergents, ions, water and hydrogens; Bilayer cutaway, for a protein in a simulated bilayer |
+| | Colours | Colours from: Roles or File order. Colour by: molecule, chain, one colour or element; the one colour. The colour check and Fix colours (or Use roles); reset colours; Preview as: As drawn, Red–green, Gray |
 | | Biological assembly | The atoms as written, or an assembly the file defines, such as a 60-copy virus shell |
 | | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
 | Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed: click it again, or Reset under the list, to go back to its own settings; the colours and the way of drawing stay) |
 | | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, fit lines to the size, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline, fit lines to the size |
 | | Shadows | On or off, darkest, reach |
-| | Colour | Fill (colour, or white for ink alone), strength, carbon, fade toward the back, ink colour, background colour |
+| | Colour | Fill (colour, or white for ink alone), strength (30 to 60 % with Roles), carbon, fade toward the back, ink colour, background colour |
 | Sheet | Export for | Paper figure, abstract or slide, design asset, drawing sheet; size; Export; Save project |
 | | Layout | One view or the drawing set (top, front, right side and axonometric in third-angle projection, at one scale) |
 | | On the drawing | Dimensions, membrane planes, scale bar, legend, title block; lengths in Å or nm |
@@ -232,11 +300,11 @@ A highlight without a callout is named in the legend. The callouts follow techni
   - **Pipes** put each helix of four or more residues on a straight cylinder 4.6 Å across, along the line through the tips of its alpha carbons' bisectors (after Kahn 1989).
   - **The molecular surface** is the solvent-excluded surface for a probe of a water molecule's radius, 1.4 Å (Richards 1977), made on a grid in EDTSurf's way (Xu and Zhang 2009): the atoms grown by the probe, then a Euclidean distance transform, here Felzenszwalb and Huttenlocher's (2012), to find where the probe's surface lies. **The smooth surface** is a Gaussian blobby surface (Blinn 1982). Both are meshed by surface nets and smoothed by Taubin's λ|μ filter, with normals from the field. Each chain (each copy, in an assembly) gets its own surface, so lines fall where chains meet, and each patch takes its residue's colour.
 - **Line weights at scale.** Lines are set in screen pixels, but a molecule can be drawn at any size. A line may be at most 0.12 of the thinnest part's width on the image (an atom, a ribbon's loop, a stick: 0.54 Å for sticks), and the outline and chain lines 0.3. Past that they thin; inside lines under half a pixel fade instead, and the outline keeps a pixel of the screen so the drawing keeps its edge. Look › Fit lines to the size turns this off. The rule was picked from two wedges of crambin, haemoglobin, the nucleosome and GroEL in every way of drawing, and keeps close-ups as they were. Illustrate's line kernel (Molecule of the Month, Black and white, Flat silhouette) looks two steps each way where the drawing's looks one, so its lines thin twice as soon: GroEL–GroES in Black and white spacefill at 1.9 px per Å is 58 % ink with the weights as set and 37 % fitted. On a white fill, parts whose inside lines fade take the ink instead, in step, so sticks drawn small are ink lines rather than white ghosts.
-- **One plan for screen and file.** One function plans the export: its frame on the stage, its pixel size, and the size of a sheet unit on screen and in the file. The overlay (dimensions, scale bar, legend, view titles, title block) is one list of items. The stage draws it as SVG; the export paints it on a canvas for PNG and TIFF, or writes it as SVG. The stage shows the export truly, lettering size included.
+- **One plan for screen and file.** One function plans the export: its frame on the stage, its pixel size, and the size of a sheet unit on screen and in the file. The overlay (dimensions, scale bar, legend, view titles, title block) is one list of items, with the legend's rows as the plan fits them to the frame. The stage draws it as SVG; the export paints it on a canvas for PNG and TIFF, or writes it as SVG. The stage shows the export truly, lettering size included.
 - **Callouts.** For each highlighted residue the app turns its atoms into the view and takes the nearest one whose front is not under another atom's sphere at that point (checking the nearest 12). The leader's end, the residue's top for a label, and the side for its note come from there; the notes are then spaced a line apart within the molecule's height. On the 60-copy virus shell (94,620 spheres) five callouts take 6 ms.
 - **Exports.** Exports are rendered in tiles with a margin as wide as the shadows reach, supersampled 2×. While a picture is being made, the engine holds any change from the screen (a drag, a new look, a new molecule) until it is done, so every tile shows the same drawing.
 
-**An honest note on its limits.** This is a reimplementation of Illustrate's method, not Illustrate's code. On the HDAC8 picture the share of outline pixels was 5.0 % here against 5.5 % in the reference. The colour rule and the default shadow, saturation and outline settings were measured on one picture in Goodsell's style: the HDAC plate of PDB-101 Molecule of the Month 285, written and illustrated by Damanski, Munguía Salazar, Shah and Snape, with Goodsell and Burley as co-authors (2023). It gives one hue per molecule, carbon paler. Illustrate's example input uses other values (darker shadows, for one: 0.2 against 0.5 here, though its notes call 0.7 typical), and illustrators pick colours by hand for each picture, so treat the presets as a start.
+**An honest note on its limits.** This is a reimplementation of Illustrate's method, not Illustrate's code. On the HDAC8 picture the share of outline pixels was 5.0 % here against 5.5 % in the reference. The default shadow and outline settings, and the 0.4 colours, were measured on one picture in Goodsell's style: the HDAC plate of PDB-101 Molecule of the Month 285, written and illustrated by Damanski, Munguía Salazar, Shah and Snape, with Goodsell and Burley as co-authors (2023). The roles system was measured on 61 Molecule of the Month pictures (see Colours), but it is a rule, and Goodsell picks colours by hand for each picture, for what the picture is about. Illustrate's example input uses other values too (darker shadows, for one: 0.2 against 0.5 here, though its notes call 0.7 typical). So treat the presets and the colours as a start.
 
 ## Known limits
 
@@ -261,7 +329,7 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
 - **Occupancy.** Atoms are drawn whatever their occupancy, as the first alternate position of each residue. Atoms modelled at zero occupancy (often lysine side chains) are drawn like the rest, and parts modelled at half occupancy can overlap once an assembly is built: in 1A34 the RNA, modelled as two half-occupancy strands on each site, is drawn twice.
 - **Counts.** The molecule panel counts water as atoms, not molecules.
 - **Names.** Ligand names come from the file and are used in the legend when they are short; ions keep their element symbols. In a figure for a paper, check the legend against the paper: 1T64's sodium sites are monovalent-cation sites: potassium at one activates HDAC8, and at the other, nearer the active site, inhibits it ([Gantt et al. 2010](https://pmc.ncbi.nlm.nih.gov/articles/PMC2825397/)), so label them as modelled.
-- **Narrow sheets.** On a one-column sheet the title block leaves out the date, then the view, then the PDB ID, rather than run off the sheet's edge; the molecule's name, the scale and the credit always stay. A dimension's label that is longer than its line (the 2.3 nm across a DNA duplex) moves along it to stay on the sheet. In a fixed-size frame the molecule is fitted above or beside a legend that would cover it, whichever draws it larger; press Fit after turning the legend on.
+- **Narrow sheets.** On a one-column sheet the title block leaves out the date, then the view, then the PDB ID, rather than run off the sheet's edge; the molecule's name, the scale and the credit always stay. A dimension's label that is longer than its line (the 2.3 nm across a DNA duplex) moves along it to stay on the sheet. In a fixed-size frame the molecule is fitted above or beside a legend that would cover it, whichever draws it larger; press Fit after turning the legend on. A legend wider than its frame counts its chains instead of listing them ("Histone H4, 12 chains", not "chains B, F, b, f, …"), in every row at once so it reads as one table. A name still too long is cut at a word with an ellipsis, and the Sheet tab says how to show it whole. In mm or in, the legend fits the paper. In px, the lettering follows the drawing on screen, so the legend fits the frame as the stage shows it, and a narrow window or a phone may shorten it.
 - **Callouts.**
   - A residue counts as hidden when the middle of each of its nearest atoms is covered; an atom covered only at its edge counts as seen.
   - Leaders are not routed round each other: many callouts to residues close together can fan out from nearly one point, and leaders to the right-hand column cross the height dimension. ISO 128-22 asks that leaders not cross other leaders or dimension values, so check a crowded figure, or turn the dimensions off.
@@ -283,6 +351,12 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
   - Dimensions measure what is drawn, so a cartoon is narrower than its atoms (HDAC8's front view: 104.3 Å against 112.3 Å). The size in the view strip stays the atoms'.
   - Worked-out secondary structure (for files without HELIX and SHEET records) is a cut-down DSSP: it keeps only one-residue gaps in strands (DSSP joins bigger bulges), so it can differ from DSSP by a residue or two at the ends of helices and strands. Coarse-grained models have no backbone hydrogen bonds to find, so a Martini model is drawn as coil unless its file records its helices.
   - Only bonds by distance are drawn: no double bonds, and no bonds the file lists in CONECT records that are longer than covalent (to a metal, say).
+- **Colours.**
+  - On a complex of many chains coloured by chain, a few touching pairs can stay too close: 7 of the chromatin array's 179, mostly for colour-blind readers. The families run out of tints far enough apart. Colour by molecule (0 of 14), or draw some parts in white or grey as context.
+  - The rules judge flat colour. Shadows, the depth fade and the ink lines add their own differences, which the check does not count.
+  - Colour blindness is simulated at full strength (dichromacy). The milder, more common forms usually see more difference than the check assumes.
+  - The known ligands are a short list (haem, chlorophylls, flavins, carotenoids), by their Chemical Component Dictionary codes. Other coloured cofactors take the accent.
+  - The preview's grayscale is luminance (Rec. 709 weights, on linear light); the check uses OKLab lightness. For greys the two agree exactly, as OKLab lightness is the cube root of luminance. For strong colours they can differ a little, so two parts close in lightness may swap order between the preview and the check.
 - **Not tested:** Safari, Firefox, real touch screens, and opening the SVG and TIFF files in Illustrator, Affinity or Photoshop, including the dashed leaders and label halos.
 
 ## Development

@@ -3,13 +3,17 @@
 // the viewer, relabelled ("catalytic Tyr306") or dropped.
 import { useState } from 'react'
 import { hueColor, type MoleculeInfo } from '../app/model'
-import { findResidue, HIGHLIGHT_HUES, HIGHLIGHT_SATURATION, highlightFor, highlightLabel, residueName, type CalloutStyle, type Emphasis } from '../molecule/highlight'
+import { findResidue, HIGHLIGHT_SATURATION, highlightFor, highlightLabel, nextHighlightHue, residueName, type CalloutStyle, type Emphasis } from '../molecule/highlight'
+import type { Colours } from '../molecule/appearance'
+import type { RGB } from '../molecule/colour'
 import type { Structure } from '../molecule/structure'
 import { Button, Check, Section, Seg } from './controls'
 
 interface Props {
   structure: Structure
   info: MoleculeInfo
+  /** The colours drawn: a highlight's colour stands apart from its chain's and the ligands'. */
+  colours: Colours | null
   emphasis: Emphasis
   update: (change: (e: Emphasis) => Emphasis) => void
   picking: boolean
@@ -23,7 +27,9 @@ const STYLES: { value: CalloutStyle; label: string; tip: string }[] = [
   { value: 'label', label: 'Label', tip: 'The name written on the molecule just above the residue, with a white halo.' },
 ]
 
-export function HighlightPanel({ structure, info, emphasis, update, picking, onPicking, onFace }: Props) {
+export function HighlightPanel({ structure, info, colours, emphasis, update, picking, onPicking, onFace }: Props) {
+  /** What a highlight on atom `i` sits on, for its colour to avoid. */
+  const under = (i: number): RGB[] => (colours && i >= 0 ? [colours.chain[structure.chain[i]], colours.ligand] : [])
   const chains = info.chains.filter((c) => c.polymer > 0)
   const [chain, setChain] = useState(chains[0]?.id ?? '')
   const [number, setNumber] = useState('')
@@ -40,7 +46,7 @@ export function HighlightPanel({ structure, info, emphasis, update, picking, onP
         : `Highlight ${residueName(structure.resNames[structure.resName[atom]], +typed![1], ins)} in chain ${chain}.`
   const add = () => {
     if (atom < 0 || exists) return
-    update((e) => ({ ...e, highlights: [...e.highlights, highlightFor(structure, atom, e.highlights)] }))
+    update((e) => ({ ...e, highlights: [...e.highlights, highlightFor(structure, atom, e.highlights, under(atom))] }))
     setNumber('')
   }
   const change = (k: number, patch: Partial<Emphasis['highlights'][number]>) =>
@@ -85,7 +91,7 @@ export function HighlightPanel({ structure, info, emphasis, update, picking, onP
           <ul className="highlights">
             {emphasis.highlights.map((h, k) => {
               const name = highlightLabel(structure, { ...h, label: '' })
-              const next = HIGHLIGHT_HUES[(HIGHLIGHT_HUES.indexOf(h.hue) + 1) % HIGHLIGHT_HUES.length]
+              const next = nextHighlightHue(h.hue, under(findResidue(structure, h.chain, h.resSeq, h.insCode)))
               return (
                 <li key={`${h.chain}|${h.resSeq}|${h.insCode}`}>
                   <button
