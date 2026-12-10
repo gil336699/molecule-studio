@@ -69,7 +69,7 @@ export function describeMolecule(s: Structure): MoleculeInfo {
     if (!c.polymer) continue
     let e = entities.find((x) => x.index === c.entity)
     if (!e) {
-      const name = shortName(tidyName(s.entities[c.entity]?.name || `Chain ${c.id}`))
+      const name = shortName(tidyName(s.entities[c.entity]?.name || (c.kinds[KIND.nucleic] && !c.kinds[KIND.protein] ? 'Nucleic acid' : 'Protein')))
       e = { index: c.entity, name, chains: [], base: name }
       entities.push(e)
     }
@@ -79,7 +79,8 @@ export function describeMolecule(s: Structure): MoleculeInfo {
   const uses = new Map<string, number>()
   for (const e of entities) uses.set(e.name, (uses.get(e.name) ?? 0) + 1)
   for (const e of entities) if (uses.get(e.name)! > 1) e.name = `${e.name}, chain${e.chains.length > 1 ? 's' : ''} ${chainList(e.chains.map((c) => c.id))}`
-  const title = tidyName(s.title) || entities.map((e) => e.name).join(', ') || s.id
+  // Without a title, the molecules' names, each once ("DNA", not "DNA, chain I, DNA, chain J").
+  const title = tidyName(s.title) || [...new Set(entities.map((e) => e.base))].join(', ') || s.id
   return { title, chains, entities, ligands: [...ligands].sort(), lipids: [...lipids].sort(), ions: [...ions].sort(), water: kinds[KIND.water], hydrogens, kinds }
 }
 
@@ -105,6 +106,9 @@ export function partColor(colours: Colours, chainIndex: number): string {
 export function hueColor(hue: number, saturation: number): string {
   return hex(hsvToRgb(hue, saturation, 1))
 }
+
+/** The grey of every element without a colour of its own, as `appearance` draws it (0.8). */
+const OTHER_ELEMENT = '#cccccc'
 
 const ELEMENT_LEGEND: [string, string, string][] = [
   ['C', 'Carbon', '#ebebe6'],
@@ -143,8 +147,16 @@ function baseRows(s: Structure, info: MoleculeInfo, a: Appearance, colours: Colo
   const rows: LegendRow[] = []
   const shown = (c: ChainInfo) => !a.hiddenChains.includes(c.id)
   if (a.colorBy === 'element') {
-    const present = new Set(s.elements)
+    // The elements of the atoms drawn: the five with colours of their own, hydrogen when shown, then the rest, which
+    // share one grey, named so the legend covers every colour (1T64's zinc and calcium).
+    const kindShown = [true, true, a.showLigands, a.showIons, a.showWater, a.showLipids]
+    const hidden = new Set(a.hiddenChains)
+    const present = new Set<string>()
+    for (let i = 0; i < s.atomCount; i++) if (kindShown[s.kind[i]] && !hidden.has(s.chains[s.chain[i]].id)) present.add(s.elements[s.element[i]])
     for (const [sym, name, color] of ELEMENT_LEGEND) if (present.has(sym)) rows.push({ name, colors: [color] })
+    if (a.showHydrogen && (present.has('H') || present.has('D'))) rows.push({ name: 'Hydrogen', colors: ['#ffffff'] })
+    const rest = [...present].filter((e) => e !== 'H' && e !== 'D' && !ELEMENT_LEGEND.some(([sym]) => sym === e)).sort()
+    if (rest.length) rows.push({ name: `Other element${rest.length > 1 ? 's' : ''} ${listNames(rest)}`, colors: [OTHER_ELEMENT] })
     return rows
   }
   if (a.colorBy === 'single') {
@@ -291,7 +303,28 @@ export function countSpheres(s: Structure, info: MoleculeInfo, a: Appearance): n
   return total
 }
 
+/**
+ * What the view does when the molecule it shows is drawn again. A new molecule takes its first view; another assembly
+ * is another shape (60 copies seen from the old camera fill the stage with one wall of atoms), so it is fitted again
+ * at the same turn; anything else (a chain hidden, a colour) keeps the view, following the centre.
+ */
+export function redrawView(prev: { serial: number; assembly: string } | null, next: { serial: number; assembly: string }): 'first' | 'fit' | 'follow' {
+  if (!prev || prev.serial !== next.serial) return 'first'
+  return prev.assembly !== next.assembly ? 'fit' : 'follow'
+}
+
 /** Copies a biological assembly makes of its largest group, for the assembly menu. */
 export function assemblyCopies(asm: Structure['assemblies'][number]): number {
   return asm.groups.reduce((m, g) => Math.max(m, g.operators.length), 0)
+}
+
+/**
+ * An assembly in the menu: its number, what the file calls it, and the copies it makes, or for one copy the chains it
+ * keeps, so two assemblies of one size are told apart ("Assembly 2 · monomeric · chain B").
+ */
+export function assemblyLabel(asm: Structure['assemblies'][number]): string {
+  const n = assemblyCopies(asm)
+  const chains = [...new Set(asm.groups.flatMap((g) => g.chains))]
+  const what = n > 1 ? `${n} copies` : chains.length > 4 ? `${chains.length} chains` : `chain${chains.length > 1 ? 's' : ''} ${chainList(chains)}`
+  return [`Assembly ${asm.id}`, asm.name, what].filter(Boolean).join(' · ')
 }

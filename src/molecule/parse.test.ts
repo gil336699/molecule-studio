@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { expandOperators, parseMmcif, parseStructure, readCif } from './mmcif'
+import { expandOperators, idFromFileName, parseMmcif, parseStructure, readCif } from './mmcif'
 import { elementOf, fileTitle, ParseError, parsePdb, tidyName } from './pdb'
 import { classify, KIND } from './structure'
 
@@ -135,6 +135,50 @@ describe('mmCIF files', () => {
     }
   })
 
+  it('names each assembly as the file does, or by its size', () => {
+    const virus = parseStructure(gunzipSync(readFileSync('test-fixtures/1A34.cif.gz')).toString(), '1A34.cif')
+    expect(virus.assemblies.find((a) => a.id === '1')!.name).toBe('complete icosahedral assembly')
+    const hb = parseStructure(gunzipSync(readFileSync('test-fixtures/4HHB.cif.gz')).toString(), '4HHB.cif')
+    // 4HHB says only who defined its assembly, so its size names it.
+    expect(hb.assemblies[0].name).toBe('tetrameric')
+    const remark = [
+      'REMARK 350 BIOMOLECULE: 1',
+      'REMARK 350 SOFTWARE DETERMINED QUATERNARY STRUCTURE: TETRAMERIC',
+      'REMARK 350 AUTHOR DETERMINED BIOLOGICAL UNIT: DIMERIC',
+      'REMARK 350 APPLY THE FOLLOWING TO CHAINS: A',
+      'REMARK 350   BIOMT1   1  1.000000  0.000000  0.000000        0.00000',
+      'REMARK 350   BIOMT2   1  0.000000  1.000000  0.000000        0.00000',
+      'REMARK 350   BIOMT3   1  0.000000  0.000000  1.000000        0.00000',
+      'REMARK 350   BIOMT1   2 -1.000000  0.000000  0.000000        0.00000',
+      'REMARK 350   BIOMT2   2  0.000000 -1.000000  0.000000        0.00000',
+      'REMARK 350   BIOMT3   2  0.000000  0.000000  1.000000        0.00000',
+      'ATOM      1  CA  GLY A   1       5.000   0.000   0.000  1.00  0.00           C',
+    ].join('\n')
+    // The authors' size wins over the software's.
+    expect(parsePdb(remark, 'T').assemblies[0].name).toBe('dimeric')
+  })
+
+  it('takes the id from the file name when the file gives none', () => {
+    expect(idFromFileName('1c3w-opm.pdb')).toBe('1C3W')
+    expect(idFromFileName('4hhb_assembly1.cif.gz')).toBe('4HHB')
+    expect(idFromFileName('1CRN.cif')).toBe('1CRN')
+    expect(idFromFileName('bR trimer.pdb')).toBe('bR trimer')
+    expect(idFromFileName('2024 run.pdb')).toBe('2024 run')
+    expect(idFromFileName('1abcd.pdb')).toBe('1abcd')
+    // OPM writes XXXX in the header, so the name is all there is.
+    const opm = 'HEADER    MEMBRANE PROTEIN                        28-JUL-99   XXXX\nATOM      1  CA  GLY A   1       0.000   0.000   0.000  1.00  0.00           C'
+    expect(parseStructure(opm, '1c3w-opm.pdb').id).toBe('1C3W')
+  })
+
+  it('warns when a file is cut short partway through an atom', () => {
+    const whole = parseMmcif(crnCif, '1CRN')
+    expect(whole.warnings.join(' ')).not.toMatch(/cut short/)
+    const end = crnCif.indexOf('\nATOM 200 ') + 1
+    const cut = parseMmcif(crnCif.slice(0, end + 30), '1CRN')
+    expect(cut.atomCount).toBe(199)
+    expect(cut.warnings.join(' ')).toMatch(/cut short/)
+  })
+
   it('chooses the format from the text, not only the name', () => {
     expect(parseStructure(crnCif, 'crambin.txt').format).toBe('mmcif')
     expect(parseStructure(crnPdb, 'crambin.cif.txt').format).toBe('pdb')
@@ -157,5 +201,23 @@ describe('kinds of atoms', () => {
     expect(classify('NA', 'Na', true)).toBe(KIND.ion)
     expect(classify('FE2', 'Fe', true)).toBe(KIND.ion)
     expect(classify('K', 'K', true)).toBe(KIND.ion)
+  })
+
+  it('calls a lone metal or halide atom an ion whatever its code, and a metal in a ligand not', () => {
+    const het = (n: number, res: string, atom: string, el: string, x: number) =>
+      `HETATM${String(n).padStart(5)} ${atom.padEnd(4)} ${res.padStart(3)} A${String(100 + n).padStart(4)}    ${x.toFixed(3).padStart(8)}   0.000   0.000  1.00  0.00          ${el.padStart(2)}`
+    const s = parsePdb(
+      [
+        het(1, 'CU1', 'CU', 'CU', 0),
+        het(2, 'IOD', 'I', 'I', 10),
+        het(3, '3CO', 'CO', 'CO', 20),
+        het(4, 'UNX', 'UNK', 'X', 30),
+        // A copper in a two-atom ligand stays part of it.
+        `HETATM    6 CU   CUL A 200      50.000   0.000   0.000  1.00  0.00          CU`,
+        `HETATM    7 CL   CUL A 200      51.900   0.000   0.000  1.00  0.00          CL`,
+      ].join('\n'),
+      'T',
+    )
+    expect([...s.kind]).toEqual([KIND.ion, KIND.ion, KIND.ion, KIND.ligand, KIND.ligand, KIND.ligand])
   })
 })

@@ -5,7 +5,7 @@ import { accentStrength, colourProblems, DEFAULT_HUES, fixPicks, strengthOf, tri
 import type { SeeAs } from '../molecule/colour'
 import { FAMILIES, pickerTints, tenthsKey, tone, type Check as ColourCheck, type Tenths } from '../molecule/palette'
 import { DETERGENTS, type Structure } from '../molecule/structure'
-import { assemblyCopies, hex, hueColor, partColor, type MoleculeInfo } from '../app/model'
+import { assemblyLabel, hex, hueColor, partColor, type MoleculeInfo } from '../app/model'
 import { cleanPdbId, SAMPLES } from '../app/samples'
 import { Button, Check, Section, Seg, type SegOption } from './controls'
 import { REP_NAMES, type RepKind } from '../molecule/representation'
@@ -57,7 +57,7 @@ const COLOR_BY: { value: ColorBy; label: string; tip: string }[] = [
   { value: 'molecule', label: 'Molecule', tip: 'One colour per kind of molecule: every copy of the same protein matches, as in Goodsell’s pictures.' },
   { value: 'chain', label: 'Chain', tip: 'A colour for every chain, so copies of one protein can be told apart.' },
   { value: 'single', label: 'One', tip: 'One colour for all protein and nucleic acid, with ligands and ions still picked out.' },
-  { value: 'element', label: 'Element', tip: 'Carbon, nitrogen, oxygen, sulfur and phosphorus in pale colours of their own.' },
+  { value: 'element', label: 'Element', tip: 'Carbon, nitrogen, oxygen, sulfur and phosphorus in pale colours of their own; every other element, metals included, in pale grey, named in the legend. Colour by molecule when a metal is the subject.' },
 ]
 
 /** The representations, in three rows by what they draw. Tips say what each shows and when it suits. */
@@ -75,7 +75,7 @@ const DRAW_AS: { label: string; options: SegOption<RepKind>[] }[] = [
     options: [
       { value: 'cartoon', label: 'Cartoon', tip: 'Helices as coiled ribbons, strands as arrows and loops as thin tubes; DNA and RNA as a backbone with their bases as slabs. Shows the fold.' },
       { value: 'tube', label: 'Tube', tip: 'One thick, even tube along the backbone, through each amino acid’s alpha carbon (a ribbon in Molecular Nodes). Shows the chain’s path.' },
-      { value: 'pipes', label: 'Pipes', tip: 'Pipes and planks: each helix as a straight cylinder, strands as arrows. Shows how the helices pack, as in the helix bundles of membrane proteins.' },
+      { value: 'pipes', label: 'Pipes', tip: 'Pipes and planks, after Chimera’s style of that name: each helix as a straight cylinder, strands as arrows rather than flat planks. Shows how the helices pack, as in the helix bundles of membrane proteins.' },
     ],
   },
   {
@@ -91,7 +91,7 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
   const [id, setId] = useState('')
   const [picking, setPicking] = useState<string | null>(null)
   const clean = cleanPdbId(id)
-  const fetchTip = id && !clean ? 'A PDB ID has four characters and starts with a digit, such as 1T64.' : 'Download this entry from the RCSB Protein Data Bank as mmCIF.'
+  const fetchTip = id && !clean ? 'A PDB ID is four characters starting with a digit from 1 to 9, such as 1T64, or the extended form, such as pdb_00001t64.' : 'Download this entry from the RCSB Protein Data Bank as mmCIF.'
   const byChain = a.colorBy === 'chain'
   const setHue = (key: string, hue: number) => update((x) => ({ ...x, hueOverrides: { ...x.hueOverrides, [key]: hue } }))
   const toggleChains = (ids: string[], show: boolean) =>
@@ -398,19 +398,15 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                 className="field"
                 style={{ width: '100%' }}
                 value={a.assembly}
-                data-tip="The file holds the model as deposited (for a crystal, its asymmetric unit), which may be part of the working molecule or more than one copy of it. An assembly builds the form the authors or software judge to be functional, from the file’s assembly operators."
+                data-tip="The file holds the coordinates as deposited: for most crystal structures one crystal asymmetric unit, for a virus only the unique part of its shell (1A34 holds 3 of its 60 protein chains). That may be part of the working molecule or more than one copy of it. An assembly builds the form the authors or software judge to be functional, from the file’s assembly operators, and is named as the file names it."
                 onChange={(e) => update((x) => ({ ...x, assembly: e.target.value }))}
               >
                 <option value="">As deposited in the file</option>
-                {structure.assemblies.map((asm) => {
-                  const n = assemblyCopies(asm)
-                  return (
-                    <option key={asm.id} value={asm.id}>
-                      Assembly {asm.id}
-                      {n > 1 ? ` · ${n} copies` : ''}
-                    </option>
-                  )
-                })}
+                {structure.assemblies.map((asm) => (
+                  <option key={asm.id} value={asm.id}>
+                    {assemblyLabel(asm)}
+                  </option>
+                ))}
               </select>
             </Section>
           )}

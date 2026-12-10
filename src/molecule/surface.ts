@@ -1,8 +1,8 @@
 // Molecular surfaces as triangle meshes, built on a grid.
 //
 // - The molecular (solvent-excluded) surface: where a probe of a water molecule's radius, 1.4 Å, can't reach (Richards
-//   1977, Connolly 1983). Built in EDTSurf's way (Xu and Zhang 2009, PLoS ONE 4:e8140): mark the solvent-accessible
-//   volume (each atom grown by the probe), then a Euclidean distance transform gives each point's distance to the
+//   1977, Connolly 1983). Built in EDTSurf's way (Xu and Zhang 2009, PLoS ONE 4:e8140): mark the volume a probe's
+//   centre can't enter (each atom grown by the probe), then a Euclidean distance transform gives each point's distance to the
 //   solvent the probe's centre can reach; the surface is where that distance is the probe's radius. The transform
 //   is Felzenszwalb and Huttenlocher's (2012, Theory of Computing 8:415), our choice rather than EDTSurf's own. The atoms' own spheres are added back, so the faces where atoms touch the solvent stay round.
 // - A Gaussian surface: an isosurface of a smooth density with one blob per atom (Blinn 1982), softer, for large

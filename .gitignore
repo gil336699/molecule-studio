@@ -10,3 +10,6 @@ coverage/
 
 # Local test models, QA scripts and demo recordings
 local/
+
+# Scratch project files written into public/ while testing: not part of the app
+public/_*.molecule.json

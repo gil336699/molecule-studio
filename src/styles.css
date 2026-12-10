@@ -235,7 +235,8 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .hue[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--red), inset 0 0 0 3px var(--paper); }
 /* The row's check box takes the cell's whole target. */
 .parts .check { min-width: var(--target); justify-content: center; }
-.tblock dd a { display: inline-block; padding-block: 6px; margin-block: -6px; }
+/* A target of full size (44 px on touch screens) that keeps the row its height. */
+.tblock dd a { display: inline-block; padding-block: calc((var(--target) - 1lh) / 2); margin-block: calc((1lh - var(--target)) / 2); }
 
 /* the title block under the controls */
 .tblock { border-top: var(--rule) solid var(--line); font-size: var(--step--1); }

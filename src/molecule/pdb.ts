@@ -111,6 +111,12 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
         continue
       }
       if (!current) continue
+      // Its size as the authors give it, or as software (PISA) found it when they give none.
+      const unit = /^(AUTHOR|SOFTWARE) DETERMINED (?:BIOLOGICAL UNIT|QUATERNARY STRUCTURE):\s*(\S.*)$/.exec(body)
+      if (unit) {
+        if (unit[1] === 'AUTHOR' || !current.name) current.name = unit[2].trim().toLowerCase()
+        continue
+      }
       const ch = /^(?:APPLY THE FOLLOWING TO CHAINS|AND CHAINS):\s*(.*)$/.exec(body)
       if (ch) {
         // A new chain list after operators starts a new group.

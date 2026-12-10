@@ -1,8 +1,9 @@
 // The polymer's backbone, residue by residue, and its secondary structure, for cartoons and tubes.
 //
 // Secondary structure comes from the file's own HELIX and SHEET records (mmCIF struct_conf and struct_sheet_range)
-// when it has them, as ChimeraX and PyMOL do: the wwPDB adds them to every protein entry, computed with PROMOTIF or
-// given by the authors. Files without them (models, simulations, edited files, converted files) get it from the
+// when it has them, as ChimeraX and PyMOL do: the wwPDB adds them to most protein entries, computed with PROMOTIF or
+// given by the authors, though a short peptide whose strands pair only with symmetry copies has none. Files without
+// them (models, simulations, edited files, converted files, such peptides) get it from the
 // backbone's hydrogen bonds as DSSP does (Kabsch and Sander 1983, Biopolymers 22:2577), cut down to what a drawing
 // shows: α helices (H, two consecutive i → i + 4 turns), β strands (E, ladders of two or more bridges, with a gap of
 // one residue kept in the strand), and π (I) and 3₁₀ (G) helices, all drawn as helices. Turns and bends are coil.

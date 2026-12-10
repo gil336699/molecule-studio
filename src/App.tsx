@@ -7,12 +7,12 @@ import { REP_NAMES, type RepGeometry } from './molecule/representation'
 import { buildInWorker, stopRepresentation } from './worker/repClient'
 import { faceRotation, principalAxes, viewRotation } from './molecule/axes'
 import { membraneAxes } from './molecule/membrane'
-import { KIND, type Structure } from './molecule/structure'
+import { isPdbId, KIND, type Structure } from './molecule/structure'
 import { DEFAULT_EMPHASIS, highlightFor, highlightLabel, highlightOfAtoms, residueKey, type Emphasis } from './molecule/highlight'
 import { calloutAnchors } from './lib/callouts'
 import { cloneRecipe, PRESETS, type PresetId, type Recipe } from './illustrate/recipe'
 import type { ViewState } from './render/renderer'
-import { countSpheres, describeMolecule, describeSphere, extents, legendRows, type MoleculeInfo } from './app/model'
+import { countSpheres, describeMolecule, describeSphere, extents, legendRows, redrawView, type MoleculeInfo } from './app/model'
 import { downloadEntry, SAMPLES, sampleUrl } from './app/samples'
 import { parseInWorker } from './worker/client'
 import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, serializeProject, type ExportOptions, type OpenedProject, type Project, type SheetOptions, type Source, type ViewName } from './lib/project'
@@ -60,7 +60,7 @@ export default function App() {
   const serial = useRef(0)
   const pending = useRef<Pending | null>(null)
   const namedRotation = useRef<[number, number, number, number] | null>(null)
-  const lastList = useRef<{ serial: number; center: [number, number, number] } | null>(null)
+  const lastList = useRef<{ serial: number; center: [number, number, number]; assembly: string } | null>(null)
 
   const [doc, setDoc] = useState<Doc | null>(null)
   const [appearance, setAppearance] = useState<Appearance>(() => structuredClone(DEFAULT_APPEARANCE))
@@ -272,7 +272,8 @@ export default function App() {
   useEffect(() => {
     if (!list || !doc || !viewport.current) return
     const prev = lastList.current
-    lastList.current = { serial: doc.serial, center: list.center }
+    const next = { serial: doc.serial, center: list.center, assembly: appearance.assembly }
+    lastList.current = next
     const p = pending.current
     if (p) {
       pending.current = null
@@ -291,7 +292,12 @@ export default function App() {
       }
       return
     }
-    if (prev && prev.serial === doc.serial) {
+    const how = redrawView(prev, next)
+    if (how === 'fit') {
+      setView(viewport.current.fitTo(viewport.current.getView().rotation))
+      return
+    }
+    if (prev && how === 'follow') {
       const d = [list.center[0] - prev.center[0], list.center[1] - prev.center[1], list.center[2] - prev.center[2]]
       if (Math.hypot(d[0], d[1], d[2]) > 1e-6) {
         const v = viewport.current.getView()
@@ -301,7 +307,7 @@ export default function App() {
         setView(v)
       }
     }
-  }, [list, doc, rotationFor])
+  }, [list, doc, rotationFor, appearance.assembly])
 
   const onViewChange = useCallback((v: ViewState) => {
     setView(v)
@@ -1005,9 +1011,9 @@ export default function App() {
             </div>
             <dl className="tblock">
               <div>
-                <dt>PDB ID</dt>
+                <dt>{structure?.id && !isPdbId(structure.id) ? 'File' : 'PDB ID'}</dt>
                 <dd>
-                  {structure?.id && doc?.source.kind !== 'file' ? (
+                  {structure?.id && doc?.source.kind !== 'file' && isPdbId(structure.id) ? (
                     <a href={`https://www.rcsb.org/structure/${structure.id}`} target="_blank" rel="noreferrer" data-tip="Open this entry at rcsb.org.">
                       {structure.id}
                     </a>

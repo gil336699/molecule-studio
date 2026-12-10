@@ -1,6 +1,7 @@
 // Where a membrane is, when the file says. Two sources:
 //  - OPM files (Orientations of Proteins in Membranes) mark the hydrocarbon core's two boundaries with dummy atoms,
-//    residue DUM: N on the inner (cytoplasmic) side, O on the outer side (Lomize et al. 2006, Bioinformatics 22:623).
+//    residue DUM: N on the inner side (cytoplasm, periplasm, matrix or lumen, whichever the membrane has), O on the
+//    outer side (Lomize et al. 2006, Bioinformatics 22:623).
 //  - A simulated bilayer: its lipid phosphates lie in two sheets, one per leaflet.
 import { symmetricEigen } from './axes'
 

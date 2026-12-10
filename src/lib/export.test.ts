@@ -478,6 +478,14 @@ describe('legends too wide for their frame', () => {
 })
 
 describe('title block', () => {
+  it('calls the id a PDB ID only when it is one', () => {
+    const label = (id: string) => titleCells({ molecule: 'M', id, view: 'Front' }, '1 : 1', '2026-12-09')[1][0]
+    expect(label('1C3W')).toBe('PDB ID')
+    expect(label('pdb_00001c3w')).toBe('PDB ID')
+    expect(label('bR trimer')).toBe('File')
+    expect(label('1C3W-OPM')).toBe('File')
+  })
+
   it('keeps every cell whole when the sheet has room, whatever the sums round to', () => {
     // Cells exactly as wide as their text: rounding in their sum must not shorten the last one.
     for (const width of [180, 210, 260, 297, 420]) {
@@ -487,7 +495,7 @@ describe('title block', () => {
       const texts = overlayItems({ width: plan.width, height: plan.height, pictureHeight: plan.pictureHeight, unit: plan.unit, sheet: base.sheet, legend: [], title, stacked: false })
         .filter((i) => i.layer === 'Title block' && i.t === 'text')
         .map((i) => (i.t === 'text' ? i.text : ''))
-      for (const whole of ['PDB ID', 'DNA', 'View', 'Front', 'Scale', '1 800 000 : 1', 'Drawn', '2026-12-08', 'Molecule Studio', 'After D. S. Goodsell']) expect(texts).toContain(whole)
+      for (const whole of ['File', 'DNA', 'View', 'Front', 'Scale', '1 800 000 : 1', 'Drawn', '2026-12-08', 'Molecule Studio', 'After D. S. Goodsell']) expect(texts).toContain(whole)
     }
   })
 })

@@ -4,6 +4,10 @@ Draw any molecule from the Protein Data Bank as a technical illustration in your
 
 **Live: https://gil336699.github.io/molecule-studio/**
 
+![Molecule Studio demo: typing 2MS2 in the PDB ID box and pressing Fetch opens the bacteriophage MS2 coat protein from RCSB. Biological assembly › Assembly 1 · 60 copies builds the whole capsid, 180 proteins and 173,700 atoms, and Fit frames it with its redline dimensions, 278.5 by 290.7 Å. Colour by › Chain gives chains A, B and C their own tints, which shows the capsid's pattern. In the Sheet tab, Export saves a TIFF 85 mm wide at 600 dpi.](docs/demo.gif)
+
+The demo plays at the app's real speed. [Watch it in HD (MP4)](docs/demo.mp4).
+
 ![Molecule Studio with HDAC8 (1T64) framed as a one-column paper figure](docs/app.png)
 
 | Paper figure, 85 mm at 600 dpi | Drawing sheet, A4 with the drawing set |
@@ -47,7 +51,7 @@ The page is a drawing sheet in the style of gil336699.github.io:
   - **Look**: style presets, lines, shadows and colour.
   - **Sheet**: what the export is for, its size, the layout, the marks on the drawing, and the file.
 
-The panel ends in a title block with the PDB ID (linked to RCSB), the atom count, the screen scale and the style.
+The panel ends in a title block with the PDB ID (linked to RCSB), the atom count, the screen scale and the style. A file that gives no PDB ID takes it from its name when the name starts with one (`1c3w-opm.pdb` is 1C3W); otherwise the block shows the file's name.
 
 ## Help in the app
 
@@ -106,7 +110,7 @@ Column widths differ by journal: Elsevier uses 90, 140 and 190 mm with 7 pt lett
 | Sticks | Bonds only, 0.54 Å across | 46 ms | 0.40 s | – |
 | Cartoon | Helices as ribbons, strands as arrows, loops as thin tubes; DNA and RNA as a backbone with their bases as slabs | 55 ms | – | 0.62 s |
 | Tube | One even tube, 2.6 Å across, through the alpha carbons | 28 ms | – | 0.50 s |
-| Pipes and planks | Helices as straight cylinders 4.6 Å across, strands as arrows | 40 ms | – | – |
+| Pipes and planks | After Chimera's style of that name: helices as straight cylinders 4.6 Å across, strands as arrows rather than flat planks | 40 ms | – | – |
 | Molecular surface | Where a probe of a water molecule's radius, 1.4 Å, can't reach; one surface per chain | 0.79 s | 5.4 s | – |
 | Smooth surface | A Gaussian surface that keeps the overall shape | 1.0 s | – | 13.6 s |
 
@@ -248,7 +252,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | | Draw as | Atoms: Spacefill, Ball and stick, Sticks. Backbone: Cartoon, Tube, Pipes. Surface: Molecular, Smooth |
 | | Parts | A row per molecule (or per chain): show, colour (its tint's name under it, a red dot if it is too close to a part it touches), name. Ligands, lipids or detergents, ions, water and hydrogens; Bilayer cutaway, for a protein in a simulated bilayer |
 | | Colours | Colours from: Roles or File order. Colour by: molecule, chain, one colour or element; the one colour. The colour check and Fix colours (or Use roles); reset colours; Preview as: As drawn, Red–green, Gray |
-| | Biological assembly | The atoms as written, or an assembly the file defines, such as a 60-copy virus shell |
+| | Biological assembly | The atoms as written, or an assembly the file defines, named as the file names it ("complete icosahedral assembly · 60 copies", "monomeric · chain B") |
 | | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
 | Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed: click it again, or Reset under the list, to go back to its own settings; the colours and the way of drawing stay) |
 | | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, fit lines to the size, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline, fit lines to the size |
@@ -284,7 +288,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 
 ## How it works
 
-- **Reading files.** A Web Worker reads PDB and mmCIF files (gzipped or not) into flat typed arrays. It keeps the first model, and keeps one alternate location of each residue. Residues are counted by chain, number, insertion code and name. Each atom is sorted into protein, nucleic acid, ligand, ion, water or lipid; modified residues such as phosphoserine count as part of their chain. A membrane comes from OPM's dummy atoms or from a bilayer of lipids (above). Biological assemblies are built from the file's operators.
+- **Reading files.** A Web Worker reads PDB and mmCIF files (gzipped or not) into flat typed arrays. It keeps the first model, and keeps one alternate location of each residue. Residues are counted by chain, number, insertion code and name. Each atom is sorted into protein, nucleic acid, ligand, ion, water or lipid; modified residues such as phosphoserine count as part of their chain. A membrane comes from OPM's dummy atoms or from a bilayer of lipids (above). Biological assemblies are built from the file's operators. A file without molecule names (no COMPND records, as OPM, simulations and structure predictions write them) counts chains with the same sequence as copies of one molecule, as an mmCIF entity would, and names each molecule for what it is ("Protein, chains A–C").
 - **Drawing.** three.js draws every atom as a sphere impostor into a float G-buffer (depth, atom, normal), at twice the screen's resolution or more. Then three passes:
   - **Shadows.** Goodsell's cone shadows are sampled over the 316-point grid Illustrate uses.
   - **Lines.**
@@ -295,7 +299,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
   - **Compose.** Flat colour, shadow and depth fade, then ink. The result is averaged down by area.
 - **Other ways of drawing.** A second worker builds them from the atoms, and sends back triangle meshes without copying. Each vertex carries the atom it stands for, written into the same G-buffer as the spheres, so shadows, lines, colours, highlights, picking and exports treat a piece of ribbon or surface as that atom.
   - **Bonds** are found by distance: two atoms of one copy closer than their covalent radii (Cordero et al. 2008) and 0.45 Å. Ions and water are never bonded. Each bond is two half rods, each its own atom's colour.
-  - **Secondary structure** comes from the file's HELIX and SHEET records (mmCIF `struct_conf` and `struct_sheet_range`). A file without them gets it from its backbone's hydrogen bonds, after DSSP (Kabsch and Sander 1983): α helices from two turns of i → i + 4 in a row, π helices (i → i + 5) and 3₁₀ helices (i → i + 3, where nothing else is), all drawn as helices, and strands from ladders of bridges, with a one-residue gap kept in the strand. As in DSSP, proline gives no hydrogen bond and each N–H keeps its two best. The wwPDB adds the records to every protein entry, computed with PROMOTIF or given by the authors; against the records of six entries this rule agrees on 80 to 92 % of residues (older entries carry their authors' helices).
+  - **Secondary structure** comes from the file's HELIX and SHEET records (mmCIF `struct_conf` and `struct_sheet_range`). A file without them gets it from its backbone's hydrogen bonds, after DSSP (Kabsch and Sander 1983): α helices from two turns of i → i + 4 in a row, π helices (i → i + 5) and 3₁₀ helices (i → i + 3, where nothing else is), all drawn as helices, and strands from ladders of bridges, with a one-residue gap kept in the strand. As in DSSP, a proline's N has no H, so it donates no hydrogen bond (its C=O still accepts one), and each N–H keeps its two best. The wwPDB adds the records to most protein entries, computed with PROMOTIF or given by the authors; a short peptide whose strands pair only with symmetry copies can have none, and is drawn as coil; against the records of six entries this rule agrees on 80 to 92 % of residues (older entries carry their authors' helices).
   - **Cartoons** run a Catmull–Rom spline through the alpha carbons (phosphates for DNA and RNA), with strands smoothed to take out their pleat. The ribbon's width follows each residue's C=O, as ribbons follow the peptide planes (Carson and Bugg 1986, after Richardson's 1981 drawings). Each residue has its own run of the ribbon, so colours change crisply between residues. Helices are 3 Å wide, strands 3.2 Å with a 5 Å arrowhead, loops a 0.9 Å tube; a nucleotide's base is a slab through its ring atoms.
   - **Pipes** put each helix of four or more residues on a straight cylinder 4.6 Å across, along the line through the tips of its alpha carbons' bisectors (after Kahn 1989).
   - **The molecular surface** is the solvent-excluded surface for a probe of a water molecule's radius, 1.4 Å (Richards 1977), made on a grid in EDTSurf's way (Xu and Zhang 2009): the atoms grown by the probe, then a Euclidean distance transform, here Felzenszwalb and Huttenlocher's (2012), to find where the probe's surface lies. **The smooth surface** is a Gaussian blobby surface (Blinn 1982). Both are meshed by surface nets and smoothed by Taubin's λ|μ filter, with normals from the field. Each chain (each copy, in an assembly) gets its own surface, so lines fall where chains meet, and each patch takes its residue's colour.
@@ -328,7 +332,7 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
 - **Spheres.** More than 3 million spheres are refused, to protect graphics memory.
 - **Occupancy.** Atoms are drawn whatever their occupancy, as the first alternate position of each residue. Atoms modelled at zero occupancy (often lysine side chains) are drawn like the rest, and parts modelled at half occupancy can overlap once an assembly is built: in 1A34 the RNA, modelled as two half-occupancy strands on each site, is drawn twice.
 - **Counts.** The molecule panel counts water as atoms, not molecules.
-- **Names.** Ligand names come from the file and are used in the legend when they are short; ions keep their element symbols. In a figure for a paper, check the legend against the paper: 1T64's sodium sites are monovalent-cation sites: potassium at one activates HDAC8, and at the other, nearer the active site, inhibits it ([Gantt et al. 2010](https://pmc.ncbi.nlm.nih.gov/articles/PMC2825397/)), so label them as modelled.
+- **Names.** Ligand names come from the file and are used in the legend when they are short; ions are named by their element, so a legend doesn't show the charge (FE and FE2 both read Fe): give the oxidation state yourself where it matters. A lone metal or halide atom is an ion whatever its code (CU1 is copper(I), IOD iodide). In a figure for a paper, check the legend against the paper: 1T64's sodium sites are monovalent-cation sites: potassium at one activates HDAC8, and at the other, nearer the active site, inhibits it ([Gantt et al. 2010](https://pmc.ncbi.nlm.nih.gov/articles/PMC2825397/)), so label them as modelled.
 - **Narrow sheets.** On a one-column sheet the title block leaves out the date, then the view, then the PDB ID, rather than run off the sheet's edge; the molecule's name, the scale and the credit always stay. A dimension's label that is longer than its line (the 2.3 nm across a DNA duplex) moves along it to stay on the sheet. In a fixed-size frame the molecule is fitted above or beside a legend that would cover it, whichever draws it larger; press Fit after turning the legend on. A legend wider than its frame counts its chains instead of listing them ("Histone H4, 12 chains", not "chains B, F, b, f, …"), in every row at once so it reads as one table. A name still too long is cut at a word with an ellipsis, and the Sheet tab says how to show it whole. In mm or in, the legend fits the paper. In px, the lettering follows the drawing on screen, so the legend fits the frame as the stage shows it, and a narrow window or a phone may shorten it.
 - **Callouts.**
   - A residue counts as hidden when the middle of each of its nearest atoms is covered; an atom covered only at its edge counts as seen.
@@ -337,6 +341,8 @@ Measured in headless Chrome 158 (ANGLE on Metal) on an M1 Max, with a 2016 × 14
   - Callouts are drawn on single views only.
 - **Membranes.**
   - Entries fetched by PDB ID carry no membrane: the PDB doesn't record one. Open the entry's file from OPM to draw its planes.
+  - OUTSIDE and INSIDE are OPM's two sides, not always the cell's: on a bacterial outer membrane INSIDE is the periplasm, and in an organelle it is the matrix or lumen.
+  - The lipid list is a short one: a lipid or detergent whose code isn't on it is drawn as a ligand, in the ligand colour.
   - A bilayer is found only when it is flat, as in a simulation box; a curved membrane, a vesicle or a detergent micelle is not one. The few lipids bound in a crystal structure are drawn, but make no membrane and no cutaway.
   - The planes are drawn only where the membrane is level in the view: not in the Top and Axonometric views, and not in a biological assembly, whose copies turn by their own operators.
   - AMBER's Lipid21 writes a lipid as a head residue between two tail residues, so the cutaway takes each piece by its own middle, and a head can stay while its tails go.

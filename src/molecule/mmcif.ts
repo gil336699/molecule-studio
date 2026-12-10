@@ -4,7 +4,8 @@
 import { ParseError, parsePdb, tidyName } from './pdb'
 import { AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
 
-type Loop = { fields: string[]; rows: string[][] }
+/** A table; `cut` when its values stop partway through a row, as in a file cut short. */
+type Loop = { fields: string[]; rows: string[][]; cut?: boolean }
 
 /** Splits a CIF file into data items and loops, by category. Values '.' and '?' are kept as written. */
 export function readCif(text: string): { items: Map<string, string>; loops: Map<string, Loop> } {
@@ -24,7 +25,7 @@ export function readCif(text: string): { items: Map<string, string>; loops: Map<
       const category = fields[0].split('.')[0]
       const rows: string[][] = []
       for (let r = 0; r + fields.length <= values.length; r += fields.length) rows.push(values.slice(r, r + fields.length))
-      loops.set(category, { fields: fields.map((f) => f.split('.')[1] ?? f), rows })
+      loops.set(category, { fields: fields.map((f) => f.split('.')[1] ?? f), rows, cut: values.length % fields.length !== 0 })
     } else if (t.startsWith('_')) {
       const value = tokens[i + 1]
       if (value !== undefined && !isKeyword(value)) {
@@ -141,6 +142,8 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
 
   const b = new StructureBuilder()
   const warnings: string[] = []
+  // A download or copy cut short ends partway through an atom; what came after it is missing, chains and all.
+  if (atoms.cut) warnings.push('The file ends partway through an atom, so it may be cut short and missing the rest. Check that it downloaded whole.')
   const notes: string[] = []
   const alts = new AltFilter()
   // Polymer entities: a HETATM in one is a modified residue of the chain (SEP, TPO, MLY), not a ligand.
@@ -318,6 +321,20 @@ function readAssemblies(loops: Map<string, Loop>, labelToAuth: Map<string, strin
     const matrices = expandOperators(r[cExpr], ops)
     if (matrices.length) asm.groups.push({ chains, operators: matrices })
   }
+  // Each assembly's description: a virus's "icosahedral pentamer", or for most entries only who defined it, when its
+  // size ("dimeric") says more.
+  const about = loops.get('_pdbx_struct_assembly')
+  const aId = column(about, 'id')
+  const aDetails = column(about, 'details')
+  const aSize = column(about, 'oligomeric_details')
+  if (about && aId >= 0)
+    for (const r of about.rows) {
+      const asm = byId.get(r[aId])
+      if (!asm) continue
+      const details = aDetails >= 0 && !blank(r[aDetails]) && !/^(author|software|author_and_software)_defined_assembly$/i.test(r[aDetails]) ? r[aDetails] : ''
+      const size = aSize >= 0 && !blank(r[aSize]) ? r[aSize].toLowerCase() : ''
+      if (details || size) asm.name = details || size
+    }
   return [...byId.values()].filter((a) => a.groups.length)
 }
 
@@ -361,10 +378,21 @@ function compose(a: number[], b: number[]): number[] {
   return out
 }
 
+/**
+ * The id a file's name gives, for a file that names none itself (OPM writes XXXX): the PDB ID it starts with
+ * ("1c3w-opm.pdb" is 1C3W), else the name as written ("bR trimer.pdb" stays "bR trimer", not "BR TRIMER").
+ */
+export function idFromFileName(name: string): string {
+  const stem = name.replace(/\.(gz|bz2|zip)$/i, '').replace(/\.[^.]+$/, '').trim()
+  // A letter among the four, so a name such as "2024 run" isn't read as an id.
+  const m = /^([1-9][a-z0-9]{3})(?![a-z0-9])/i.exec(stem)
+  return m && /[a-z]/i.test(m[1]) ? m[1].toUpperCase() : stem
+}
+
 /** Reads a PDB or mmCIF file, deciding by its contents (an mmCIF file starts with data_). */
 export function parseStructure(text: string, name = ''): Structure {
   const head = text.slice(0, 2000)
-  const id = name.replace(/\.[^.]+$/, '').toUpperCase()
+  const id = idFromFileName(name)
   if (/^\s*data_/m.test(head) || /\.cif$/i.test(name)) return parseMmcif(text, id)
   return parsePdb(text, id)
 }

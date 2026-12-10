@@ -120,6 +120,7 @@ const ELEMENT_COLORS: Record<string, [number, number, number]> = {
   S: [1, 0.86, 0.35],
   P: [1, 0.62, 0.3],
   H: [1, 1, 1],
+  D: [1, 1, 1],
 }
 
 export interface DrawList {

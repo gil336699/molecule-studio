@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.5.1 2026-12-09
+
+- **Files without molecule names read right.** OPM, simulation and prediction files often name no molecules. Before, each chain was named "Chain A", so the legend read "Chain A, chain A", and the three copies of bacteriorhodopsin in OPM's 1C3W took three colour families, as if they were three different proteins. Now chains with the same sequence count as copies of one molecule, named for what it is: "Protein, chains A–C", in tints of one blue.
+- **The assembly menu names each assembly** as the file does: "complete icosahedral assembly · 60 copies", "icosahedral pentamer · 5 copies", or for one copy its size and chains, "monomeric · chain B". Before, it read "Assembly 2" with nothing else, and 1T64's two assemblies looked alike.
+- **A new assembly fits the view.** Before, choosing 2MS2's 60-copy capsid kept the old camera, and the drawing filled the stage with atoms until you pressed Fit. Now it is fitted at once, at the same turn (6.3 to 1.8 px/Å). Hiding a chain or changing a colour still leaves the view where you put it.
+- **A PDB ID from the file name.** A file that names no entry (OPM writes XXXX) takes its ID from a name that starts with one: `1c3w-opm.pdb` is 1C3W, where before it read 1C3W-OPM. Any other name is kept as written and labelled File, not PDB ID.
+- **A file cut short says so.** An mmCIF file that ends partway through an atom, as an interrupted download does, opened without a word and without its later chains. Now the status warns it may be cut short.
+- **Colour by element names every element.** Before, the legend named only carbon, nitrogen, oxygen, sulfur and phosphorus, and every other element, 1T64's zinc and calcium included, was an unnamed grey. Now it adds "Other elements Ca, Na, Zn" for the atoms drawn, and Hydrogen when hydrogens are shown.
+- **One-atom ions are ions whatever their code.** Copper(I) (CU1), cobalt(III) (3CO) and iodide (IOD) were drawn and listed as ligands. Now they are ions.
+- **A full-size link on touch screens.** The title block's PDB ID link is 44 px tall on touch screens (it was 30 px), and the row keeps its height.
+- **Corrections from a structural-biology fact-check** (65 claims checked):
+  - The assembly tip no longer says a crystal file holds its asymmetric unit: for a virus it is only the unique part of the shell.
+  - The wwPDB gives most protein entries their helices and strands, not every one.
+  - Proline donates no hydrogen bond, but its C=O still accepts one.
+  - INSIDE and OUTSIDE are OPM's sides, not always the cell's: on a bacterial outer membrane INSIDE is the periplasm.
+  - Pipes and planks is credited to Chimera, and draws arrows rather than its flat planks.
+  - The lipid list is noted as a short one.
+  - Ions don't show their charge.
+  - The Fetch tip gives the extended form of PDB IDs (pdb_00001t64).
+- **A demo** of the app at its real speed is at the top of the README.
+
 ## 0.5.0 2026-12-09
 
 - **Colours from Goodsell's roles, kept apart where parts touch** (Molecule › Colours › Colours from: Roles). Before, each molecule took the next of 12 hues in the order of the file. Neighbours could get close colours, and past twelve molecules the hues repeated: on a 50-chain chromatin array coloured by chain, 32 pairs of different molecules were drawn in one colour, and 15 touching pairs were too close to tell apart. Now:

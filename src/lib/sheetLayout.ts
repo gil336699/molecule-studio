@@ -13,6 +13,7 @@ import type { Recipe } from '../illustrate/recipe'
 import { layoutSet, type SetCell } from './drawingSet'
 import { fitBox, MARK_STYLE, sheetMarks, type Box, type Mark, type Spheres } from './marks'
 import type { Membrane } from '../molecule/membrane'
+import { isPdbId } from '../molecule/structure'
 import { PLANE_ROOM, planeItems, type Planes } from './membraneMarks'
 import type { ExportOptions, SheetOptions } from './project'
 import { measureText, SHEET, type Item, type Layer } from './scene'
@@ -277,7 +278,7 @@ export interface TitleInfo {
 export function titleCells(info: TitleInfo, scale: string, date: string): [string, string][] {
   return [
     ['Molecule', info.molecule],
-    ['PDB ID', info.id || '–'],
+    [info.id && !isPdbId(info.id) ? 'File' : 'PDB ID', info.id || '–'],
     ['View', info.view],
     ['Scale', scale],
     ['Drawn', date],

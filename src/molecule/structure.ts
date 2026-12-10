@@ -12,6 +12,9 @@ export const KIND_NAMES = ['Protein', 'Nucleic acid', 'Ligand', 'Ion', 'Water', 
  */
 export const BEAD_RADIUS = 2.35
 
+/** Whether an id is a PDB ID (1T64, or the extended pdb_00001t64), as opposed to a name taken from a file. */
+export const isPdbId = (id: string) => /^[1-9][A-Z0-9]{3}$/i.test(id) || /^pdb_[0-9a-z]{8}$/i.test(id)
+
 /** One chain as written in the file, with the molecule (entity) it belongs to. */
 export interface Chain {
   id: string
@@ -42,6 +45,8 @@ export interface SecondaryRange {
 /** One biological assembly: groups of chains, each copied by a list of 3 x 4 operator matrices (row major). */
 export interface Assembly {
   id: string
+  /** What the file calls it ("complete icosahedral assembly"), or its size when that is all it says ("tetrameric"). */
+  name?: string
   groups: { chains: string[]; operators: number[][] }[]
 }
 
@@ -230,6 +235,11 @@ export class StructureBuilder {
         whole = linked(r)
         if (whole < 0 && polymerHet.has(res)) whole = NUCLEIC.has(res) || sugar(r) ? KIND.nucleic : KIND.protein
       }
+      // A lone metal or halide atom is an ion whatever its code: CU1 is copper(I), 3CO cobalt(III), IOD iodide.
+      if (whole < 0 && het && start[r + 1] - i0 === 1) {
+        const el = elements[this.element[i0]].toUpperCase()
+        if (!NOBLE.has(el) && !NOT_ION.has(el)) whole = KIND.ion
+      }
       if (AMINO.has(res)) {
         amino++
         if (find(r, CA) >= 0) withCA++
@@ -314,7 +324,7 @@ export class StructureBuilder {
     if (membrane) notes.push('The views are turned so the membrane is level' + (membrane.sided ? ', its outer side up.' : '.'))
     if (coarse) notes.push(`This is a coarse-grained model: each bead stands for about four heavy atoms with their hydrogens, and is drawn ${BEAD_RADIUS} Å in radius.`)
     const entities = meta.entities.slice()
-    // A chain with no id (simulation files often have none) is named for what it holds.
+    // A molecule the file doesn't name is named for what its chain holds.
     const blankName = (ci: number) => {
       let protein = 0
       let nucleic = 0
@@ -325,12 +335,25 @@ export class StructureBuilder {
       }
       return protein && nucleic ? 'Protein and nucleic acid' : nucleic ? 'Nucleic acid' : protein ? 'Protein' : 'Chain'
     }
+    // Files without COMPND records (OPM, simulations, predictions) name no molecules. Chains with the same polymer
+    // sequence are copies of one molecule, as an mmCIF entity would say; each is named for what it holds ("Protein").
+    const sequences = this.chainIds.values.map(() => [] as number[])
+    for (let i = 0; i < n; i++) {
+      if (kind[i] !== KIND.protein && kind[i] !== KIND.nucleic) continue
+      if (i > 0 && residue[i] === residue[i - 1]) continue
+      sequences[this.chain[i]].push(this.resName[i])
+    }
+    const bySequence = new Map<string, number>()
     const chains: Chain[] = this.chainIds.values.map((id, ci) => {
       let entity = meta.entityOfChain.get(id)
       if (entity === undefined) {
-        // Files without COMPND records: every chain is its own molecule.
-        entity = entities.length
-        entities.push({ name: id.trim() ? `Chain ${id}` : blankName(ci), kind: 'polymer' })
+        const key = sequences[ci].length ? sequences[ci].join(',') : `chain:${ci}`
+        entity = bySequence.get(key)
+        if (entity === undefined) {
+          entity = entities.length
+          entities.push({ name: blankName(ci), kind: 'polymer' })
+          bySequence.set(key, entity)
+        }
       }
       return { id, entity }
     })
@@ -393,6 +416,8 @@ const WATER = new Set(['HOH', 'WAT', 'DOD', 'H2O', 'TIP', 'TIP3', 'SOL'])
 /** Water as simulation programs name it (W is Martini's four-water bead), on ATOM records only: W is also tungsten. */
 const MD_WATER = new Set('W WF PW SW TW SPC SPCE T3P T4P T5P TIP4 TIP5 OPC'.split(' '))
 const NOBLE = new Set(['HE', 'NE', 'AR', 'KR', 'XE'])
+/** Elements whose lone atom is not an ion (an oxygen atom, an unknown atom X). */
+const NOT_ION = new Set(['C', 'N', 'O', 'H', 'D', 'S', 'P', 'SE', 'B', 'SI', 'X'])
 
 /**
  * Lipids by Chemical Component Dictionary code, each checked against the dictionary (RCSB, December 2026):
