@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2 2026-12-09
+
+- **Surfaces of big assemblies build about 30 times faster.** Before, every copy of a chain had its surface built anew, so the molecular surface of 2MS2's 60-copy capsid (180 proteins) took 32 s in the browser, and its smooth surface 27 s. Now each chain's surface is built once and moved onto its other copies, and each takes 0.9 s. A copy is moved only when every one of its atoms lands within 0.01 Å of where the move puts it; any other copy is still built on its own. A molecule with no copies, such as GroEL–GroES, builds as before.
+- **Every copy of a chain is drawn alike.** Before, a copy turned at an angle to the grid got a slightly coarser one (0.55 Å rather than 0.50 on 1A34's shell), so its surface was a little softer than its neighbours'. Now all copies share one surface, which takes up to 7 % more triangles (1A34) and leaves the area the same to within 0.2 %.
+
 ## 0.5.1 2026-12-09
 
 - **Files without molecule names read right.** OPM, simulation and prediction files often name no molecules. Before, each chain was named "Chain A", so the legend read "Chain A, chain A", and the three copies of bacteriorhodopsin in OPM's 1C3W took three colour families, as if they were three different proteins. Now chains with the same sequence count as copies of one molecule, named for what it is: "Protein, chains A–C", in tints of one blue.

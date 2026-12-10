@@ -118,7 +118,19 @@ export function buildRepresentation(s: Structure, list: RepList, kind: RepKind, 
     const meshes: Mesh[] = []
     let spacing = 0
     const budget = Math.max(1.5e6, 2.4e7 / bySub.size)
+    // An assembly's copies of a chain are that chain moved by its operators, so its surface is built once and moved
+    // with them: 2MS2's capsid builds 3 grids rather than 180. A copy is moved only when its atoms fit the move.
+    const builtFor = new Map<number, { mesh: Mesh; js: number[]; copy: number }>()
     for (const ns of bySub.values()) {
+      const js = ns.map((n) => atoms[n])
+      const chain = s.chain[list.atom[js[0]]]
+      const copy = list.copy[js[0]]
+      const base = builtFor.get(chain)
+      const moved = base && base.js.length === js.length ? moveSurface(list, base, copy) : null
+      if (moved) {
+        meshes.push(moved)
+        continue
+      }
       const p = new Float32Array(ns.length * 3)
       const rr = new Float32Array(ns.length)
       const gg = new Uint32Array(ns.length)
@@ -130,6 +142,7 @@ export function buildRepresentation(s: Structure, list: RepList, kind: RepKind, 
       const r = buildSurface({ position: p, radius: rr, group: gg, count: ns.length }, { kind, blobby: options.blobby, spacing: options.spacing, maxVoxels: Math.min(6e6, budget) })
       meshes.push(r.mesh)
       spacing = Math.max(spacing, r.spacing)
+      if (!base) builtFor.set(chain, { mesh: r.mesh, js, copy })
     }
     return done({ spheres: others, mesh: joinMeshes(meshes) }, spacing)
   }
@@ -194,6 +207,88 @@ function section(pr: Profile, m: number): { x: number[]; y: number[]; nx: number
 }
 
 const lerpP = (a: Profile, b: Profile, w: number): Profile => ({ hw: a.hw + (b.hw - a.hw) * w, ht: a.ht + (b.ht - a.ht) * w, e: a.e + (b.e - a.e) * w })
+
+/**
+ * A chain's surface moved onto another copy of it. Each atom's copies are side by side in the draw list, so copy c of
+ * sphere j is j + (c - c0). The move is the least-squares affine map from the built copy's atoms to this copy's, kept
+ * only when every atom lands within 0.01 Å; otherwise (null) the copy is built on its own.
+ */
+export function moveSurface(list: RepList, base: { mesh: Mesh; js: number[]; copy: number }, copy: number): Mesh | null {
+  const dc = copy - base.copy
+  const n = base.js.length
+  if (n < 4) return null
+  const P = list.position
+  const a = new Float64Array(3)
+  const b = new Float64Array(3)
+  for (const j of base.js) {
+    const k = j + dc
+    if (k < 0 || k >= list.count || list.atom[k] !== list.atom[j] || list.copy[k] !== copy) return null
+    for (let d = 0; d < 3; d++) {
+      a[d] += P[j * 3 + d]
+      b[d] += P[k * 3 + d]
+    }
+  }
+  for (let d = 0; d < 3; d++) {
+    a[d] /= n
+    b[d] /= n
+  }
+  // A = Sba · Saa⁻¹, from the covariances about the centroids.
+  const saa = new Float64Array(9)
+  const sba = new Float64Array(9)
+  for (const j of base.js) {
+    const k = j + dc
+    for (let r = 0; r < 3; r++)
+      for (let c = 0; c < 3; c++) {
+        saa[r * 3 + c] += (P[j * 3 + r] - a[r]) * (P[j * 3 + c] - a[c])
+        sba[r * 3 + c] += (P[k * 3 + r] - b[r]) * (P[j * 3 + c] - a[c])
+      }
+  }
+  const inv = invert3(saa)
+  if (!inv) return null
+  const A = new Float64Array(9)
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) for (let m = 0; m < 3; m++) A[r * 3 + c] += sba[r * 3 + m] * inv[m * 3 + c]
+  const t = [0, 1, 2].map((r) => b[r] - (A[r * 3] * a[0] + A[r * 3 + 1] * a[1] + A[r * 3 + 2] * a[2]))
+  for (const j of base.js) {
+    const k = j + dc
+    for (let r = 0; r < 3; r++) {
+      const q = A[r * 3] * P[j * 3] + A[r * 3 + 1] * P[j * 3 + 1] + A[r * 3 + 2] * P[j * 3 + 2] + t[r]
+      if (Math.abs(q - P[k * 3 + r]) > 0.01) return null
+    }
+  }
+  const m = base.mesh
+  const nv = m.position.length / 3
+  const out: Mesh = { position: new Float32Array(nv * 3), normal: new Float32Array(nv * 3), group: new Float32Array(nv), index: m.index.slice() }
+  for (let v = 0; v < nv; v++) {
+    const x = m.position[v * 3], y = m.position[v * 3 + 1], z = m.position[v * 3 + 2]
+    const nx = m.normal[v * 3], ny = m.normal[v * 3 + 1], nz = m.normal[v * 3 + 2]
+    let l = 0
+    for (let r = 0; r < 3; r++) {
+      out.position[v * 3 + r] = A[r * 3] * x + A[r * 3 + 1] * y + A[r * 3 + 2] * z + t[r]
+      const w = A[r * 3] * nx + A[r * 3 + 1] * ny + A[r * 3 + 2] * nz
+      out.normal[v * 3 + r] = w
+      l += w * w
+    }
+    l = Math.sqrt(l) || 1
+    for (let r = 0; r < 3; r++) out.normal[v * 3 + r] /= l
+    const g = m.group[v] - 1 + dc
+    out.group[v] = g >= 0 && g < list.count && list.atom[g] === list.atom[m.group[v] - 1] ? g + 1 : m.group[v]
+  }
+  // A mirror (none in real assemblies) turns the triangles inside out; wind them the other way.
+  const det = A[0] * (A[4] * A[8] - A[5] * A[7]) - A[1] * (A[3] * A[8] - A[5] * A[6]) + A[2] * (A[3] * A[7] - A[4] * A[6])
+  if (det < 0) for (let i = 0; i < out.index.length; i += 3) [out.index[i + 1], out.index[i + 2]] = [out.index[i + 2], out.index[i + 1]]
+  return out
+}
+
+function invert3(m: Float64Array): Float64Array | null {
+  const [a, b, c, d, e, f, g, h, i] = m
+  const A = e * i - f * h
+  const B = -(d * i - f * g)
+  const C = d * h - e * g
+  const det = a * A + b * B + c * C
+  if (!(Math.abs(det) > 1e-9)) return null
+  const k = 1 / det
+  return Float64Array.from([A * k, -(b * i - c * h) * k, (b * f - c * e) * k, B * k, (a * i - c * g) * k, -(a * f - c * d) * k, C * k, -(a * h - b * g) * k, (a * e - b * d) * k])
+}
 
 /** List index of each atom's first copy (-1 where it isn't drawn); copy c is that + c. */
 function firstEntries(s: Structure, list: RepList): Int32Array {

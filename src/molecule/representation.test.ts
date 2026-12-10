@@ -5,7 +5,7 @@ import { buildDrawList, DEFAULT_APPEARANCE } from './appearance'
 import type { Mesh } from './mesh'
 import { parseStructure } from './mmcif'
 import { parsePdb } from './pdb'
-import { bondsOf, buildRepresentation, type RepKind } from './representation'
+import { bondsOf, buildRepresentation, moveSurface, type RepKind } from './representation'
 import { backboneOf } from './secondary'
 import { KIND } from './structure'
 import { buildSurface } from './surface'
@@ -69,6 +69,95 @@ describe('surfaces', () => {
       expect(openEdges(g.mesh!).open).toBe(0)
       for (const v of g.mesh!.group) expect(v >= 1 && v <= crambinList.count).toBe(true)
     }
+  })
+})
+
+describe('surfaces of an assembly', () => {
+  // 1A34's 60 copies of its chains: each chain's surface is built once and moved onto every copy.
+  const asm = buildDrawList(virus, { ...DEFAULT_APPEARANCE, assembly: '1' })
+  const g = buildRepresentation(virus, asm, 'molecular')
+  const m = g.mesh!
+  // Vertices per subunit, from the sphere each names.
+  const perSubunit = new Map<number, number>()
+  for (let v = 0; v < m.group.length; v++) {
+    const sub = asm.subunit[m.group[v] - 1]
+    perSubunit.set(sub, (perSubunit.get(sub) ?? 0) + 1)
+  }
+
+  it('gives every copy of a chain the same surface, moved into place', () => {
+    const byChain = new Map<number, Set<number>>()
+    for (const [sub, n] of perSubunit) {
+      const chain = asm.subunits[sub - 1][0]
+      if (!byChain.has(chain)) byChain.set(chain, new Set())
+      byChain.get(chain)!.add(n)
+    }
+    expect(byChain.size).toBeGreaterThan(0)
+    // One vertex count per chain: built anew, each copy's grid would fall differently and give its own.
+    for (const counts of byChain.values()) expect(counts.size).toBe(1)
+    expect(perSubunit.size).toBe(asm.subunits.filter(([ci]) => byChain.has(ci)).length)
+  })
+
+  it('keeps the moved surfaces closed, facing out, and on their own copy’s atoms', () => {
+    // The protein's 60 copies, coloured by atom, so each vertex names its nearest atom (by residue, its alpha carbon).
+    const protein = buildDrawList(virus, { ...DEFAULT_APPEARANCE, assembly: '1', hiddenChains: ['B', 'C'] })
+    const byAtom = buildRepresentation(virus, protein, 'molecular', undefined, { surfaceColor: 'atom' })
+    const ma = byAtom.mesh!
+    // The built copy and a moved one are each closed.
+    const subs = [...new Set([...ma.group].map((gv) => protein.subunit[gv - 1]))]
+    for (const sub of [subs[0], subs[17]]) {
+      const keep = (v: number) => protein.subunit[ma.group[v] - 1] === sub
+      const index: number[] = []
+      for (let t = 0; t < ma.index.length; t += 3) if (keep(ma.index[t]) && keep(ma.index[t + 1]) && keep(ma.index[t + 2])) index.push(ma.index[t], ma.index[t + 1], ma.index[t + 2])
+      expect(index.length).toBeGreaterThan(1000)
+      expect(openEdges({ ...ma, index: Uint32Array.from(index) }).open).toBe(0)
+    }
+    let far = 0
+    let inward = 0
+    for (let v = 0; v < ma.group.length; v++) {
+      const j = ma.group[v] - 1
+      const d = [0, 1, 2].map((k) => ma.position[v * 3 + k] - protein.position[j * 3 + k])
+      far = Math.max(far, Math.hypot(d[0], d[1], d[2]) - protein.radius[j])
+      if (d[0] * ma.normal[v * 3] + d[1] * ma.normal[v * 3 + 1] + d[2] * ma.normal[v * 3 + 2] < 0) inward++
+    }
+    // A vertex sits on its atom's sphere, or on the probe's re-entrant surface between atoms (under 1.4 Å out).
+    expect(far).toBeLessThan(1.4 + byAtom.stats.spacing!)
+    expect(inward / ma.group.length).toBeLessThan(0.02)
+  })
+
+  it('builds a copy on its own when its atoms don’t fit a rigid move', () => {
+    const base = { mesh: m, js: [...Array(asm.count).keys()].filter((j) => asm.copy[j] === 0 && virus.chain[asm.atom[j]] === 0), copy: 0 }
+    const moved = { ...asm, position: asm.position.slice() }
+    // Compared as booleans: a failing match would print the whole mesh.
+    expect(moveSurface(moved, base, 1) !== null, 'copy 1 fits a rigid move').toBe(true)
+    // Copy 1's first atom 0.5 Å away from where the move puts it.
+    moved.position[(base.js[0] + 1) * 3] += 0.5
+    expect(moveSurface(moved, base, 1) === null, 'copy 1, one atom 0.5 Å off, is built on its own').toBe(true)
+  })
+
+  it('turns a mirrored copy’s triangles the right way out', () => {
+    const base = { mesh: m, js: [...Array(asm.count).keys()].filter((j) => asm.copy[j] === 0 && virus.chain[asm.atom[j]] === 0), copy: 0 }
+    // Copy 1 as the mirror image of copy 0 (x to −x): no real assembly does this, but the move must still face out.
+    const mirrored = { ...asm, position: asm.position.slice() }
+    for (const j of base.js) for (let d = 0; d < 3; d++) mirrored.position[(j + 1) * 3 + d] = asm.position[j * 3 + d] * (d === 0 ? -1 : 1)
+    const out = moveSurface(mirrored, base, 1)
+    expect(out !== null, 'the mirror fits').toBe(true)
+    // Share of triangles whose winding agrees with their vertices' normals, every 97th triangle.
+    const agree = (mm: typeof m) => {
+      let yes = 0
+      let n = 0
+      for (let t = 0; t < mm.index.length; t += 3 * 97) {
+        const [a, b, c] = [mm.index[t], mm.index[t + 1], mm.index[t + 2]]
+        const e = [0, 1, 2].map((k) => mm.position[b * 3 + k] - mm.position[a * 3 + k])
+        const f = [0, 1, 2].map((k) => mm.position[c * 3 + k] - mm.position[a * 3 + k])
+        const g = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+        const nv = [0, 1, 2].map((k) => mm.normal[a * 3 + k] + mm.normal[b * 3 + k] + mm.normal[c * 3 + k])
+        if (g[0] * nv[0] + g[1] * nv[1] + g[2] * nv[2] > 0) yes++
+        n++
+      }
+      return yes / n
+    }
+    expect(agree(m)).toBeGreaterThan(0.95)
+    expect(agree(out!)).toBeGreaterThan(0.95)
   })
 })
 
