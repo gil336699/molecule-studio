@@ -37,7 +37,7 @@ Then open the address it prints (http://localhost:5173/). To try the production 
 
 ## Publish
 
-Every push to `main` builds the app and publishes it to GitHub Pages (`.github/workflows/pages.yml`). Pages was turned on once with `gh api -X POST repos/gil336699/molecule-studio/pages -f build_type=workflow`. The app is static files with relative paths (`base: './'`), so it also runs from any folder on any web server.
+Every push to `main` runs lint and the tests, then builds the app and publishes it to GitHub Pages (`.github/workflows/pages.yml`). If a check fails, the live site stays as it was. Pages was turned on once with `gh api -X POST repos/gil336699/molecule-studio/pages -f build_type=workflow`. The app is static files with relative paths (`base: './'`), so it also runs from any folder on any web server.
 
 ## Layout
 
