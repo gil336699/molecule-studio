@@ -21,6 +21,7 @@ import { chooseSize, chooseUse } from './lib/exportPresets'
 import { rotationRows } from './lib/marks'
 import type { Purpose } from './lib/project'
 import { scaleLabel, type TitleInfo } from './lib/sheetLayout'
+import { storage } from './lib/storage'
 import { Viewport, type ViewportHandle } from './components/Viewport'
 import { MoleculePanel } from './components/MoleculePanel'
 import { HighlightPanel } from './components/HighlightPanel'
@@ -83,7 +84,7 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null)
   const [exporting, setExporting] = useState<number | null>(null)
   const [tab, setTab] = useState<Tab>('molecule')
-  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void }>(() => (localStorage.getItem(QUICK_START_KEY) ? null : 'quick'))
+  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void }>(() => (storage.get(QUICK_START_KEY) ? null : 'quick'))
   const [dragging, setDragging] = useState(false)
 
   // Routine messages fade; warnings stay until the next action.
@@ -1053,7 +1054,7 @@ export default function App() {
       {dialog === 'quick' && (
         <QuickStart
           onClose={() => {
-            localStorage.setItem(QUICK_START_KEY, '1')
+            storage.set(QUICK_START_KEY, '1')
             setDialog(null)
           }}
         />

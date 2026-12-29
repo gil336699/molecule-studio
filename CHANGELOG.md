@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3 2026-12-28
+
+- The app opens in browsers that block its storage, for example with “block all cookies” on. Before, the page stayed blank. The app works as usual there, but it can’t remember that you closed the quick start, so that shows on each visit.
+
 ## 0.5.2 2026-12-09
 
 - **Surfaces of big assemblies build about 30 times faster.** Before, every copy of a chain had its surface built anew, so the molecular surface of 2MS2's 60-copy capsid (180 proteins) took 32 s in the browser, and its smooth surface 27 s. Now each chain's surface is built once and moved onto its other copies, and each takes 0.9 s. A copy is moved only when every one of its atoms lands within 0.01 Å of where the move puts it; any other copy is still built on its own. A molecule with no copies, such as GroEL–GroES, builds as before.
