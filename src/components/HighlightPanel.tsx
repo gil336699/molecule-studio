@@ -99,7 +99,7 @@ export function HighlightPanel({ structure, info, colours, emphasis, update, pic
                     className="hue"
                     aria-label={`Colour of ${name}; click for the next colour`}
                     data-tip="Its colour. Click for the next one."
-                    style={{ background: hueColor(h.hue, HIGHLIGHT_SATURATION) }}
+                    style={{ backgroundColor: hueColor(h.hue, HIGHLIGHT_SATURATION) }}
                     onClick={() => change(k, { hue: next })}
                   />
                   <span className="hl-name">

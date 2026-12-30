@@ -21,7 +21,11 @@ async function decode(bytes: ArrayBuffer): Promise<string> {
   const head = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength))
   if (head[0] === 0x1f && head[1] === 0x8b) {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
-    return await new Response(stream).text()
+    try {
+      return await new Response(stream).text()
+    } catch {
+      throw new Error('The gzipped file is damaged or cut short, so it can’t be unzipped. Download it again.')
+    }
   }
   return new TextDecoder().decode(bytes)
 }

@@ -1,10 +1,11 @@
 // The Sheet tab. First what the export is for (a paper figure, an abstract or slide, a design asset, a drawing
 // sheet) and its size, with the export button; then the layout and the marks on the drawing; then every detail of
 // the size and the file. The stage frames the export as it will be.
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { SIZES, sizeOf, USES } from '../lib/exportPresets'
 import type { ExportOptions, Purpose, Shape, SheetOptions } from '../lib/project'
 import type { SheetPlan } from '../lib/sheetLayout'
+import { typedNumber } from '../lib/typedNumber'
 import { fromPx, groupThousands, UNITS, type Unit } from '../lib/units'
 import { Button, Check, Section, Seg } from './controls'
 
@@ -49,7 +50,11 @@ function convert(value: number, from: Unit, to: Unit, dpi: number) {
   return to === 'px' ? Math.round(px) : +fromPx(px, to, dpi).toFixed(to === 'mm' ? 1 : 2)
 }
 
-function NumberRow({ id, label, tip, value, min, step, onChange, children }: { id: string; label: string; tip: string; value: number; min: number; step: number; onChange: (v: number) => void; children: ReactNode }) {
+function NumberRow({ id, label, tip, value, min, max = Infinity, step, onChange, children }: { id: string; label: string; tip: string; value: number; min: number; max?: number; step: number; onChange: (v: number) => void; children: ReactNode }) {
+  // What is being typed, which may not be a number the box can take yet ("3" on the way to "300"). The last good
+  // number stays in use meanwhile, and comes back if the box is left like that.
+  const [draft, setDraft] = useState<string | null>(null)
+  const wrong = draft !== null && typedNumber(draft, min, max) === null
   return (
     <div className="row" data-tip={tip}>
       <label htmlFor={id}>{label}</label>
@@ -57,13 +62,18 @@ function NumberRow({ id, label, tip, value, min, step, onChange, children }: { i
         id={id}
         className="field"
         type="number"
+        inputMode="decimal"
         min={min}
+        max={Number.isFinite(max) ? max : undefined}
         step={step}
-        value={value}
+        value={draft ?? value}
+        aria-invalid={wrong || undefined}
         onChange={(e) => {
-          const v = Number(e.target.value)
-          if (v >= min) onChange(v)
+          setDraft(e.target.value)
+          const v = typedNumber(e.target.value, min, max)
+          if (v !== null) onChange(v)
         }}
+        onBlur={() => setDraft(null)}
       />
       {children}
     </div>
@@ -245,11 +255,12 @@ export function SheetPanel({ sheet: s, updateSheet, options: o, updateOptions, o
         <NumberRow
           id="ex-dpi"
           label="Resolution"
-          tip={o.unit === 'px' ? 'Saved in the file, so layout programs place it at a size; it doesn’t change the pixels.' : 'Dots per inch of the print. Journals ask for 300 to 600, or more for line art.'}
+          tip={o.unit === 'px' ? 'Saved in the file, so layout programs place it at a size; it doesn’t change the pixels.' : 'Dots per inch of the print. Journals ask for 300 to 600, or more for line art. From 36 to 2400.'}
           value={o.dpi}
           min={36}
+          max={2400}
           step={1}
-          onChange={(v) => v <= 2400 && updateOptions((x) => ({ ...x, dpi: v }))}
+          onChange={(v) => updateOptions((x) => ({ ...x, dpi: v }))}
         >
           <span className="value">dpi</span>
         </NumberRow>

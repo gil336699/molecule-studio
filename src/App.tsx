@@ -22,6 +22,8 @@ import { rotationRows } from './lib/marks'
 import type { Purpose } from './lib/project'
 import { scaleLabel, type TitleInfo } from './lib/sheetLayout'
 import { storage } from './lib/storage'
+import { Layers } from './lib/layers'
+import { Openings, type Opening } from './lib/openings'
 import { Viewport, type ViewportHandle } from './components/Viewport'
 import { MoleculePanel } from './components/MoleculePanel'
 import { HighlightPanel } from './components/HighlightPanel'
@@ -61,6 +63,7 @@ export default function App() {
   const serial = useRef(0)
   const pending = useRef<Pending | null>(null)
   const namedRotation = useRef<[number, number, number, number] | null>(null)
+  const openings = useRef(new Openings())
   const lastList = useRef<{ serial: number; center: [number, number, number]; assembly: string } | null>(null)
 
   const [doc, setDoc] = useState<Doc | null>(null)
@@ -84,8 +87,38 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null)
   const [exporting, setExporting] = useState<number | null>(null)
   const [tab, setTab] = useState<Tab>('molecule')
-  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void }>(() => (storage.get(QUICK_START_KEY) ? null : 'quick'))
+  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void; cancel?: () => void }>(() => (storage.get(QUICK_START_KEY) ? null : 'quick'))
   const [dragging, setDragging] = useState(false)
+  /** Back closes what is open over the drawing. */
+  const [layers] = useState(() => new Layers(() => window.history))
+
+  /** The user changed the drawing or its settings: unsaved, and not to be replaced by a slow opening without asking. */
+  const edited = useCallback(() => {
+    openings.current.edited()
+    setDirty(true)
+  }, [])
+
+  const closeDialog = useCallback(() => {
+    if (dialog === 'quick') storage.set(QUICK_START_KEY, '1')
+    if (dialog && typeof dialog === 'object') dialog.cancel?.()
+    setDialog(null)
+  }, [dialog])
+  const closeNow = useRef(closeDialog)
+  useLayoutEffect(() => {
+    closeNow.current = closeDialog
+  })
+  useEffect(() => {
+    const onPop = () => layers.popped()
+    window.addEventListener('popstate', onPop)
+    layers.start()
+    return () => window.removeEventListener('popstate', onPop)
+  }, [layers])
+  const dialogOpen = dialog !== null
+  useEffect(() => {
+    if (!dialogOpen) return
+    layers.add('dialog', () => closeNow.current())
+    return () => layers.remove('dialog')
+  }, [dialogOpen, layers])
 
   // Routine messages fade; warnings stay until the next action.
   useEffect(() => {
@@ -329,13 +362,32 @@ export default function App() {
     return () => clearInterval(t)
   }, [frame])
 
-  /** Reads a molecule file in the worker and shows it. */
-  /** Reads a molecule file in the worker and shows it; says whether it opened. */
-  const openMolecule = useCallback(async (bytes: ArrayBuffer, name: string, source: Source, then: Pending, keep?: Partial<Project>): Promise<boolean> => {
+  /** A message about an opening, unless another was asked for since. */
+  const report = useCallback((o: Opening, status: Status) => {
+    if (openings.current.isLatest(o)) setStatus(status)
+  }, [])
+
+  /** Asks in the app's own dialog; true for yes. */
+  const ask = useCallback((title: string, body: string, confirm: string) => new Promise<boolean>((resolve) => setDialog({ title, body, confirm, run: () => resolve(true), cancel: () => resolve(false) })), [])
+
+  /** Reads a molecule file in the worker and shows it; says whether it opened. `o` is the opening it belongs to. */
+  const openMolecule = useCallback(async (o: Opening, bytes: ArrayBuffer, name: string, source: Source, then: Pending, keep?: Partial<Project>): Promise<boolean> => {
+    if (!openings.current.isLatest(o)) return false
     setBusy('file read')
     setStatus({ text: `Reading ${name}…`, tone: 'info' })
     try {
       const { structure: s, text } = await parseInWorker(bytes, name.replace(/\.gz$/i, ''))
+      if (!openings.current.isLatest(o)) return false
+      if (openings.current.hasNewWork(o)) {
+        setBusy(null)
+        setStatus(null)
+        const yes = await ask('Replace your drawing?', `${s.id || name} is ready to open. You changed the drawing while it loaded, and those changes aren’t saved.`, 'Discard and open')
+        if (!openings.current.isLatest(o)) return false
+        if (!yes) {
+          setStatus({ text: `Kept your drawing. ${s.id || name} wasn’t opened.`, tone: 'info' })
+          return false
+        }
+      }
       const mol = describeMolecule(s)
       serial.current += 1
       pending.current = then
@@ -373,17 +425,17 @@ export default function App() {
       const solvent = s.solventIons && !keep?.appearance ? [`The ${s.solventIons.toLocaleString('en-US')} ions in the simulation’s water are hidden with it.`] : []
       const extra = [...s.warnings, ...s.notes, ...solvent].map((m) => ` ${m}`).join('')
       setStatus({
-        text: `Opened ${s.id || name}: ${s.atomCount.toLocaleString()} atoms in ${mol.chains.length} chain${mol.chains.length === 1 ? '' : 's'}.${extra}`,
+        text: `Opened ${s.id || name}: ${s.atomCount.toLocaleString()} atom${s.atomCount === 1 ? '' : 's'} in ${mol.chains.length} chain${mol.chains.length === 1 ? '' : 's'}.${extra}`,
         tone: s.warnings.length ? 'warn' : 'info',
       })
       return true
     } catch (e) {
-      setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)} The drawing you had is still here.`, tone: 'warn' })
+      report(o, { text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)} The drawing you had is still here.`, tone: 'warn' })
       return false
     } finally {
-      setBusy(null)
+      if (openings.current.isLatest(o)) setBusy(null)
     }
-  }, [])
+  }, [ask, report])
 
   /** Runs `go` now, or after asking, when there are unsaved changes. */
   const guard = useCallback(
@@ -399,16 +451,17 @@ export default function App() {
       const sample = SAMPLES.find((s) => s.id === id)
       if (!sample) return
       guard(`Opening ${sample.id}`, async () => {
+        const o = openings.current.begin()
         try {
           const res = await fetch(sampleUrl(sample))
           if (!res.ok) throw new Error(`The sample file didn’t load (${res.status}).`)
-          await openMolecule(await res.arrayBuffer(), sample.file, { kind: 'sample', id: sample.id, name: sample.name }, { viewName: 'front' })
+          await openMolecule(o, await res.arrayBuffer(), sample.file, { kind: 'sample', id: sample.id, name: sample.name }, { viewName: 'front' })
         } catch (e) {
-          setStatus({ text: e instanceof Error ? e.message : String(e), tone: 'warn' })
+          report(o, { text: e instanceof Error ? e.message : String(e), tone: 'warn' })
         }
       })
     },
-    [guard, openMolecule],
+    [guard, openMolecule, report],
   )
 
   const fetchEntry = useCallback((id: string) => downloadEntry(id), [])
@@ -416,28 +469,29 @@ export default function App() {
   const fetchId = useCallback(
     (id: string) => {
       guard(`Fetching ${id}`, async () => {
+        const o = openings.current.begin()
         setBusy('download')
         setStatus({ text: `Downloading ${id} from the RCSB PDB…`, tone: 'info' })
         try {
           const bytes = await fetchEntry(id)
-          await openMolecule(bytes, `${id}.cif`, { kind: 'rcsb', id, name: id }, { viewName: 'front' })
+          await openMolecule(o, bytes, `${id}.cif`, { kind: 'rcsb', id, name: id }, { viewName: 'front' })
         } catch (e) {
-          setStatus({ text: e instanceof Error ? e.message : String(e), tone: 'warn' })
+          report(o, { text: e instanceof Error ? e.message : String(e), tone: 'warn' })
         } finally {
-          setBusy(null)
+          if (openings.current.isLatest(o)) setBusy(null)
         }
       })
     },
-    [guard, fetchEntry, openMolecule],
+    [guard, fetchEntry, openMolecule, report],
   )
 
   const openProject = useCallback(
-    async (text: string, name: string) => {
+    async (o: Opening, text: string, name: string) => {
       let p: OpenedProject
       try {
         p = parseProject(text)
       } catch (e) {
-        setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
+        report(o, { text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
         return
       }
       let bytes: ArrayBuffer
@@ -452,26 +506,27 @@ export default function App() {
           bytes = await res.arrayBuffer()
           fileName = sample.file
         } else {
-          setStatus({ text: `Downloading ${p.source.id} from the RCSB PDB…`, tone: 'info' })
+          report(o, { text: `Downloading ${p.source.id} from the RCSB PDB…`, tone: 'info' })
           bytes = await fetchEntry(p.source.id)
           fileName = `${p.source.id}.cif`
         }
       } catch (e) {
-        setStatus({ text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
+        report(o, { text: `Couldn’t open ${name}. ${e instanceof Error ? e.message : String(e)}`, tone: 'warn' })
         return
       }
       // A project whose molecule fails to open keeps the reason on screen, and the drawing that was there.
-      if (await openMolecule(bytes, fileName, p.source, { viewName: p.viewName, view: p.view }, p)) setStatus({ text: `Opened the project ${name}.`, tone: 'info' })
+      if (await openMolecule(o, bytes, fileName, p.source, { viewName: p.viewName, view: p.view }, p)) setStatus({ text: `Opened the project ${name}.`, tone: 'info' })
     },
-    [fetchEntry, openMolecule],
+    [fetchEntry, openMolecule, report],
   )
 
   const openFile = useCallback(
     (file: File) => {
       const isProject = /\.json$/i.test(file.name)
       guard(`Opening ${file.name}`, async () => {
-        if (isProject) return openProject(await file.text(), file.name)
-        await openMolecule(await file.arrayBuffer(), file.name, { kind: 'file', id: file.name.replace(/\.(pdb|ent|cif|mmcif)(\.gz)?$/i, ''), name: file.name }, { viewName: 'front' })
+        const o = openings.current.begin()
+        if (isProject) return openProject(o, await file.text(), file.name)
+        await openMolecule(o, await file.arrayBuffer(), file.name, { kind: 'file', id: file.name.replace(/\.(pdb|ent|cif|mmcif)(\.gz)?$/i, ''), name: file.name }, { viewName: 'front' })
       })
     },
     [guard, openMolecule, openProject],
@@ -480,16 +535,17 @@ export default function App() {
   // The first molecule: the PDB-101 HDAC8 picture's.
   useEffect(() => {
     const first = SAMPLES[0]
+    const o = openings.current.begin()
     void (async () => {
       try {
         const res = await fetch(sampleUrl(first))
         if (!res.ok) throw new Error(`The sample file didn’t load (${res.status}).`)
-        await openMolecule(await res.arrayBuffer(), first.file, { kind: 'sample', id: first.id, name: first.name }, { viewName: 'front' })
+        await openMolecule(o, await res.arrayBuffer(), first.file, { kind: 'sample', id: first.id, name: first.name }, { viewName: 'front' })
       } catch (e) {
-        setStatus({ text: e instanceof Error ? e.message : String(e), tone: 'warn' })
+        report(o, { text: e instanceof Error ? e.message : String(e), tone: 'warn' })
       }
     })()
-  }, [openMolecule])
+  }, [openMolecule, report])
 
   // The latest appearance, so a change can be checked before it is made.
   const appearanceNow = useRef(appearance)
@@ -508,38 +564,38 @@ export default function App() {
       }
       appearanceNow.current = next
       setAppearance(next)
-      setDirty(true)
+      edited()
     },
-    [doc],
+    [doc, edited],
   )
   const updateRecipe = useCallback((change: (r: Recipe) => Recipe) => {
     setRecipe((r) => change(r))
     setPreset('custom')
-    setDirty(true)
-  }, [])
+    edited()
+  }, [edited])
   const choosePreset = useCallback((id: PresetId) => {
     setRecipe(cloneRecipe(PRESETS[id].recipe))
     setPreset(id)
     setBasePreset(id)
-    setDirty(true)
-  }, [])
+    edited()
+  }, [edited])
   const updateSheet = useCallback((change: (s: SheetOptions) => SheetOptions) => {
     setSheet((s) => change(s))
-    setDirty(true)
-  }, [])
+    edited()
+  }, [edited])
   const updateExport = useCallback((change: (o: ExportOptions) => ExportOptions) => {
     setExportOptions((o) => change(o))
-    setDirty(true)
-  }, [])
+    edited()
+  }, [edited])
   /** A use sets the export's size and file, and the marks, together. */
   const chooseExportUse = useCallback(
     (use: Purpose) => {
       const next = chooseUse(use, exportOptions, sheet)
       setExportOptions(next.options)
       setSheet(next.sheet)
-      setDirty(true)
+      edited()
     },
-    [exportOptions, sheet],
+    [exportOptions, sheet, edited],
   )
   const chooseExportSize = useCallback((id: string) => updateExport((o) => chooseSize(id, o)), [updateExport])
 
@@ -760,8 +816,8 @@ export default function App() {
 
   const updateEmphasis = useCallback((change: (e: Emphasis) => Emphasis) => {
     setEmphasis((e) => change(e))
-    setDirty(true)
-  }, [])
+    edited()
+  }, [edited])
 
   /** A click on the drawing while picking: highlights the residue under it, or drops it if it was. */
   const pickResidue = useCallback(
@@ -1050,25 +1106,19 @@ export default function App() {
           if (f) openFile(f)
         }}
       />
-      {dialog === 'help' && <HelpDialog version={VERSION} onClose={() => setDialog(null)} onQuickStart={() => setDialog('quick')} />}
+      {dialog === 'help' && <HelpDialog version={VERSION} onClose={closeDialog} onQuickStart={() => setDialog('quick')} />}
       {dialog === 'quick' && (
-        <QuickStart
-          onClose={() => {
-            storage.set(QUICK_START_KEY, '1')
-            setDialog(null)
-          }}
-        />
+        <QuickStart onClose={closeDialog} />
       )}
       {dialog && typeof dialog === 'object' && (
         <ConfirmDialog
           title={dialog.title}
           body={dialog.body}
           confirm={dialog.confirm}
-          onCancel={() => setDialog(null)}
+          onCancel={closeDialog}
           onConfirm={() => {
             const run = dialog.run
             setDialog(null)
-            setDirty(false)
             run()
           }}
         />

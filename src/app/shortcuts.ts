@@ -5,6 +5,8 @@ export const SHORTCUTS: [string, string][] = [
   ['Shift-drag, right-drag, two fingers', 'Move it'],
   ['Scroll, pinch', 'Zoom about the pointer'],
   ['Double-click', 'Fit it in the frame'],
+  ['Click, while picking residues', 'Highlight the residue, or drop it'],
+  ['Esc', 'Stop picking residues'],
   ['← → ↑ ↓', 'Turn by 10°'],
   ['Shift ← → ↑ ↓', 'Move'],
   ['+  −', 'Zoom'],

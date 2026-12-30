@@ -351,7 +351,7 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                         aria-label={f.name}
                         aria-pressed={on}
                         data-tip={`Draw every protein and nucleic acid in ${f.name.toLowerCase()}.`}
-                        style={{ background: hex(tone(f.main, strengthOf(a))) }}
+                        style={{ backgroundColor: hex(tone(f.main, strengthOf(a))) }}
                         onClick={() => setPick('single', f.main)}
                       />
                     )
@@ -367,7 +367,7 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                       aria-label={`Hue ${h}`}
                       aria-pressed={a.singleHue === h}
                       data-tip={`Draw everything in this colour (hue ${h}°).`}
-                      style={{ background: hueColor(h, a.saturation) }}
+                      style={{ backgroundColor: hueColor(h, a.saturation) }}
                       onClick={() => update((x) => ({ ...x, singleHue: h }))}
                     />
                   ))}
@@ -453,11 +453,11 @@ function PartRow(p: {
               aria-expanded={p.picking}
               data-clash={p.clash ? '' : undefined}
               data-tip={p.clash ? `${p.clash} Click to choose another colour.` : p.color === 'transparent' ? 'Not drawn. Choose the colour it will have.' : 'Choose this part’s colour.'}
-              style={{ background: p.color }}
+              style={{ backgroundColor: p.color }}
               onClick={p.onPick}
             />
           ) : (
-            <span className="swatch" style={{ background: p.color }} />
+            <span className="swatch" style={{ backgroundColor: p.color }} />
           )}
         </td>
         <td className="name">
@@ -483,7 +483,7 @@ function HuePicker({ hue, saturation, onHue }: { hue?: number; saturation: numbe
   return (
     <div className="hues">
       {[...DEFAULT_HUES, 120].map((h) => (
-        <button key={h} type="button" className="hue" aria-label={`Hue ${h}`} aria-pressed={hue === h} data-tip={`Hue ${h}°.`} style={{ background: hueColor(h, saturation) }} onClick={() => onHue(h)} />
+        <button key={h} type="button" className="hue" aria-label={`Hue ${h}`} aria-pressed={hue === h} data-tip={`Hue ${h}°.`} style={{ backgroundColor: hueColor(h, saturation) }} onClick={() => onHue(h)} />
       ))}
     </div>
   )
@@ -526,7 +526,7 @@ function TintPicker({
         aria-pressed={current === tenthsKey(x.t)}
         data-clash={why ? '' : undefined}
         data-tip={`${x.name}.${why ? ` ${why}` : ''}${context}`}
-        style={{ background: hex(x.rgb) }}
+        style={{ backgroundColor: hex(x.rgb) }}
         onClick={() => onPick(x.t)}
       />
     )

@@ -176,6 +176,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary { background: var(--ink); color: var(--paper); }
 .btn.primary:hover:not([aria-disabled="true"]) { background: var(--ink-2); }
 .btn[aria-disabled="true"] { color: var(--ink-2); border-color: var(--hair); cursor: not-allowed; }
+.btn.primary[aria-disabled="true"] { background: var(--paper); }
 .btn.small { min-height: var(--target); padding: 0 8px; font-size: var(--step--1); }
 .seg { display: inline-flex; flex-wrap: wrap; }
 .seg .btn + .btn { margin-left: calc(-1 * var(--rule)); }
@@ -186,8 +187,20 @@ button, input, select { font: inherit; color: inherit; }
   border: var(--rule) solid var(--line); background: var(--paper); border-radius: 0; min-height: var(--target);
   padding: 0 8px; font: var(--step--1) var(--mono); letter-spacing: 0.04em; min-width: 0;
 }
-.field::placeholder { color: var(--ink-2); }
-select.field { font-family: var(--sans); font-size: var(--step-ui); letter-spacing: 0; }
+.field::placeholder { color: var(--ink-2); text-transform: none; }
+.field[aria-invalid] { border-color: var(--red); outline-color: var(--red); }
+/* Safari draws its own rounded list, 22 px tall whatever the height asked for; this one is the sheet's, with its own arrow. */
+select.field {
+  -webkit-appearance: none; appearance: none; font-family: var(--sans); font-size: var(--step-ui); letter-spacing: 0; padding-right: 26px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(-45deg, transparent 50%, var(--ink) 50%);
+  background-size: 5px 5px; background-position: right 13px center, right 8px center; background-repeat: no-repeat;
+}
+@media (pointer: coarse) {
+  /* Every target is 44 px wide too. Text under 16 px makes an iPhone zoom the page when a box is tapped. */
+  .btn { min-width: var(--target); }
+  .btn.small, .seg .btn, .actions .btn, .model-controls .btn { justify-content: center; }
+  .field, select.field { font-size: 16px; }
+}
 .term { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 
 /* ---------- the control column: a title block of sections ---------- */
@@ -236,7 +249,7 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 /* The row's check box takes the cell's whole target. */
 .parts .check { min-width: var(--target); justify-content: center; }
 /* A target of full size (44 px on touch screens) that keeps the row its height. */
-.tblock dd a { display: inline-block; padding-block: calc((var(--target) - 1lh) / 2); margin-block: calc((1lh - var(--target)) / 2); }
+.tblock dd a { display: inline-block; min-width: var(--target); padding-block: calc((var(--target) - 1lh) / 2); margin-block: calc((1lh - var(--target)) / 2); }
 
 /* the title block under the controls */
 .tblock { border-top: var(--rule) solid var(--line); font-size: var(--step--1); }
