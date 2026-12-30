@@ -23,6 +23,8 @@ import { turn } from '../lib/turn'
 export interface ViewportHandle {
   getView(): ViewState
   setView(v: ViewState): void
+  /** Moves the view a little, as part of a longer move: a draft now, the full picture once it settles. */
+  glide(v: ViewState): void
   /** Turns to `rotation` and fits the molecule in the frame. */
   fitTo(rotation: [number, number, number, number]): ViewState
   frame(): { width: number; height: number }
@@ -49,6 +51,8 @@ interface Props {
   callouts: (rotation: readonly [number, number, number, number]) => { anchors: Anchor[]; style: CalloutStyle } | undefined
   /** Clicks pick residues: a click (not a drag) on the drawing calls onPick with the sphere under it. */
   picking: boolean
+  /** Leaves the frame and the marks out: the drawing is being explored, not laid out. */
+  bare?: boolean
   onPick: (sphere: number) => void
   onViewChange: (v: ViewState) => void
   onOpenView: (view: DrawingView) => void
@@ -62,7 +66,7 @@ const TURN_PER_PX = 0.008
 const SETTLE_MS = 180
 
 export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(props, ref) {
-  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children, seeAs = 'drawn' } = props
+  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children, bare, seeAs = 'drawn' } = props
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const setCanvas = useRef<HTMLCanvasElement>(null)
@@ -79,6 +83,8 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const [failed, setFailed] = useState<string | null>(null)
   const [setCells, setSetCells] = useState<{ cells: SetCell[]; picture: Rect; items: Item[]; plan: SheetPlan } | null>(null)
   const [setBusy, setSetBusy] = useState(false)
+  /** Pointers down on the drawing: one turns (or moves with Shift or the right button), two move and pinch. */
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
   const layout = sheet.layout
   const latest = useRef({ sheet, options, legend, title, recipe, callouts, picking, onPick })
   const changed = useRef(onViewChange)
@@ -400,7 +406,19 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       getView: () => ({ rotation: [...view.current.rotation], pan: [...view.current.pan], scale: view.current.scale }),
       setView: (v) => {
         view.current = { rotation: [...v.rotation], pan: [...v.pan], scale: v.scale }
+        // A drag or a step still settling belonged to the view before this one.
+        clearTimeout(sched.current.idle)
+        pointers.current.clear()
+        setMoving(false)
         request('final')
+      },
+      glide: (v) => {
+        view.current = { rotation: [...v.rotation], pan: [...v.pan], scale: clampScale(v.scale) }
+        setMoving(true)
+        request('draft')
+        const s = sched.current
+        clearTimeout(s.idle)
+        s.idle = window.setTimeout(() => request('final'), SETTLE_MS)
       },
       fitTo,
       frame: () => {
@@ -418,8 +436,6 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     [fitTo, measure, nudge, request],
   )
 
-  // Pointers: one turns (or moves with Shift or the right button), two move and pinch.
-  const pointers = useRef(new Map<number, { x: number; y: number }>())
   const dragMode = useRef<'turn' | 'move'>('turn')
   const pickFrame = useRef(0)
   const press = useRef({ x: 0, y: 0, moved: false })
@@ -558,7 +574,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         aria-label="Drawing set: top, axonometric, front and right side views. Click a view to open it."
         onClick={onSetClick}
       />
-      {layout === 'single' && list && overlay && (
+      {layout === 'single' && list && overlay && !bare && (
         <svg className="marks" data-hide={moving || undefined} aria-hidden="true">
           <g transform={`translate(${overlay.plan.rect.x} ${overlay.plan.rect.y})`}>
             <ItemShapes items={overlay.items} />
@@ -572,7 +588,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
           </g>
         </svg>
       )}
-      {list && (overlay || setCells) && (
+      {list && (overlay || setCells) && !bare && (
         <FrameMarks
           plan={layout === 'set' && setCells ? setCells.plan : overlay!.plan}
           stage={frame}

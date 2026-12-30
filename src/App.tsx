@@ -32,9 +32,10 @@ import { SheetPanel } from './components/SheetPanel'
 import { ConfirmDialog, HelpDialog, QuickStart } from './components/Dialogs'
 import { TooltipLayer } from './components/Tooltip'
 import { Logo, ZoneStrips } from './components/Sheet'
-import { Button, Seg } from './components/controls'
+import { Button, Section, Seg } from './components/controls'
 
 const VERSION = __APP_VERSION__
+const NONE: number[] = []
 /** More spheres than this would need hundreds of MB of graphics memory; such assemblies are refused. */
 const SPHERE_LIMIT = 3_000_000
 const QUICK_START_KEY = 'molecule-studio.quick-start-seen'
@@ -51,6 +52,8 @@ type Pending = { viewName: ViewName; view?: ViewState }
 
 /** A message in the title strip; one about a representation (`rep`, its key) goes once another is chosen. */
 type Status = { text: string; tone: 'info' | 'warn'; rep?: string } | null
+/** The drawing before residues were kept from the water probe, for one step back; `kept` is what was added. */
+type StepBack = { kept: Emphasis; atoms: string; count: number; emphasis: Emphasis; view: ViewState; viewName: ViewName }
 type Tab = 'molecule' | 'look' | 'sheet'
 
 const VIEW_NUMBER: Record<ViewName, string> = { front: '1', side: '2', top: '3', axo: '4', ligand: '5', residue: '6', free: '–' }
@@ -64,6 +67,8 @@ export default function App() {
   const pending = useRef<Pending | null>(null)
   const namedRotation = useRef<[number, number, number, number] | null>(null)
   const openings = useRef(new Openings())
+  /** The molecule, the unsaved mark and whether the water probe may come out, as they are now, for work that waited on a download. */
+  const now = useRef<{ doc: Doc | null; dirty: boolean; canFeel: boolean }>({ doc: null, dirty: false, canFeel: false })
   const lastList = useRef<{ serial: number; center: [number, number, number]; assembly: string } | null>(null)
 
   const [doc, setDoc] = useState<Doc | null>(null)
@@ -79,6 +84,13 @@ export default function App() {
   const [pickingResidues, setPickingResidues] = useState(false)
   /** The highlight the residue view faces, by its index. */
   const [faced, setFaced] = useState(0)
+  /** The water probe is out on the drawing: the view to come back to. */
+  const [probe, setProbe] = useState<{ view: ViewState; opener: HTMLElement | null } | null>(null)
+  /** Its code, loaded the first time it is opened. */
+  const [Probe, setProbeCode] = useState<typeof import('./components/Probe').default | null>(null)
+  /** Residues collected with the probe but not highlighted, by sphere, kept for the next time it is out on the same atoms. */
+  const [collected, setCollected] = useState<{ atoms: string; spheres: number[] } | null>(null)
+  const [stepBack, setStepBack] = useState<StepBack | null>(null)
   const [view, setView] = useState<ViewState>({ rotation: [0, 0, 0, 1], pan: [0, 0], scale: 10 })
   const [viewName, setViewName] = useState<ViewName>('front')
   const [frame, setFrame] = useState({ width: 900, height: 600 })
@@ -87,7 +99,9 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null)
   const [exporting, setExporting] = useState<number | null>(null)
   const [tab, setTab] = useState<Tab>('molecule')
-  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void; cancel?: () => void }>(() => (storage.get(QUICK_START_KEY) ? null : 'quick'))
+  const [dialog, setDialog] = useState<null | 'help' | 'quick' | { title: string; body: string; confirm: string; run: () => void }>(() => (storage.get(QUICK_START_KEY) ? null : 'quick'))
+  /** Asked when a slow opening is ready: it waits for an open dialog to close rather than taking its place. */
+  const [question, setQuestion] = useState<{ title: string; body: string; confirm: string; answer: (yes: boolean) => void } | null>(null)
   const [dragging, setDragging] = useState(false)
   /** Back closes what is open over the drawing. */
   const [layers] = useState(() => new Layers(() => window.history))
@@ -99,10 +113,14 @@ export default function App() {
   }, [])
 
   const closeDialog = useCallback(() => {
+    if (!dialog) {
+      question?.answer(false)
+      setQuestion(null)
+      return
+    }
     if (dialog === 'quick') storage.set(QUICK_START_KEY, '1')
-    if (dialog && typeof dialog === 'object') dialog.cancel?.()
     setDialog(null)
-  }, [dialog])
+  }, [dialog, question])
   const closeNow = useRef(closeDialog)
   useLayoutEffect(() => {
     closeNow.current = closeDialog
@@ -113,12 +131,13 @@ export default function App() {
     layers.start()
     return () => window.removeEventListener('popstate', onPop)
   }, [layers])
-  const dialogOpen = dialog !== null
+  const openLayer = dialog ? 'dialog' : question ? 'question' : null
+  const dialogOpen = openLayer !== null
   useEffect(() => {
-    if (!dialogOpen) return
-    layers.add('dialog', () => closeNow.current())
-    return () => layers.remove('dialog')
-  }, [dialogOpen, layers])
+    if (!openLayer) return
+    layers.add(openLayer, () => closeNow.current())
+    return () => layers.remove(openLayer)
+  }, [openLayer, layers])
 
   // Routine messages fade; warnings stay until the next action.
   useEffect(() => {
@@ -184,8 +203,9 @@ export default function App() {
   }, [repKey, list, doc, repKind, surfaceColor, rep])
   const repBuilding = !!repKey && rep?.key !== repKey && repFailed !== repKey
   const shownRep = rep && repKey && rep.key === repKey ? rep.geometry : null
-  const viewList = useMemo(() => (list && shownRep ? { ...list, rep: shownRep } : list), [list, shownRep])
-  const viewKey = shownRep ? repKey : geometryKey
+  // The water probe lies on the atoms, so they are what is drawn while it is out.
+  const viewList = useMemo(() => (list && shownRep && !probe ? { ...list, rep: shownRep } : list), [list, shownRep, probe])
+  const viewKey = shownRep && !probe ? repKey : geometryKey
   const shownStatus = status?.rep !== undefined && status.rep !== repKey ? null : status
   // A membrane protein is drawn the way biologists do: the membrane level, its outer side up. An assembly's copies
   // are turned by its operators, so they keep the molecule's own axes.
@@ -343,7 +363,14 @@ export default function App() {
     }
   }, [list, doc, rotationFor, appearance.assembly])
 
+  const probing = useRef(false)
+  useLayoutEffect(() => {
+    now.current = { doc, dirty, canFeel: !dialogOpen && sheet.layout === 'single' && !!list?.count }
+    probing.current = probe !== null
+  })
   const onViewChange = useCallback((v: ViewState) => {
+    // Looking about with the water probe is not a change of the drawing.
+    if (probing.current) return
     setView(v)
     setDirty(true)
     const named = namedRotation.current
@@ -367,8 +394,15 @@ export default function App() {
     if (openings.current.isLatest(o)) setStatus(status)
   }, [])
 
+  /** Starts an opening. One still loading, or asking to be shown, gives way to it. */
+  const begin = useCallback(() => {
+    const o = openings.current.begin()
+    setQuestion(null)
+    return o
+  }, [])
+
   /** Asks in the app's own dialog; true for yes. */
-  const ask = useCallback((title: string, body: string, confirm: string) => new Promise<boolean>((resolve) => setDialog({ title, body, confirm, run: () => resolve(true), cancel: () => resolve(false) })), [])
+  const ask = useCallback((title: string, body: string, confirm: string) => new Promise<boolean>((answer) => setQuestion({ title, body, confirm, answer })), [])
 
   /** Reads a molecule file in the worker and shows it; says whether it opened. `o` is the opening it belongs to. */
   const openMolecule = useCallback(async (o: Opening, bytes: ArrayBuffer, name: string, source: Source, then: Pending, keep?: Partial<Project>): Promise<boolean> => {
@@ -378,7 +412,7 @@ export default function App() {
     try {
       const { structure: s, text } = await parseInWorker(bytes, name.replace(/\.gz$/i, ''))
       if (!openings.current.isLatest(o)) return false
-      if (openings.current.hasNewWork(o)) {
+      if (openings.current.hasNewWork(o) && now.current.doc && now.current.dirty) {
         setBusy(null)
         setStatus(null)
         const yes = await ask('Replace your drawing?', `${s.id || name} is ready to open. You changed the drawing while it loaded, and those changes aren’t saved.`, 'Discard and open')
@@ -389,6 +423,8 @@ export default function App() {
         }
       }
       const mol = describeMolecule(s)
+      setProbe(null)
+      setStepBack(null)
       serial.current += 1
       pending.current = then
       const src: Source = source.kind === 'file' ? { ...source, text } : source
@@ -451,7 +487,7 @@ export default function App() {
       const sample = SAMPLES.find((s) => s.id === id)
       if (!sample) return
       guard(`Opening ${sample.id}`, async () => {
-        const o = openings.current.begin()
+        const o = begin()
         try {
           const res = await fetch(sampleUrl(sample))
           if (!res.ok) throw new Error(`The sample file didn’t load (${res.status}).`)
@@ -461,7 +497,7 @@ export default function App() {
         }
       })
     },
-    [guard, openMolecule, report],
+    [guard, begin, openMolecule, report],
   )
 
   const fetchEntry = useCallback((id: string) => downloadEntry(id), [])
@@ -469,7 +505,7 @@ export default function App() {
   const fetchId = useCallback(
     (id: string) => {
       guard(`Fetching ${id}`, async () => {
-        const o = openings.current.begin()
+        const o = begin()
         setBusy('download')
         setStatus({ text: `Downloading ${id} from the RCSB PDB…`, tone: 'info' })
         try {
@@ -482,7 +518,7 @@ export default function App() {
         }
       })
     },
-    [guard, fetchEntry, openMolecule, report],
+    [guard, begin, fetchEntry, openMolecule, report],
   )
 
   const openProject = useCallback(
@@ -524,12 +560,12 @@ export default function App() {
     (file: File) => {
       const isProject = /\.json$/i.test(file.name)
       guard(`Opening ${file.name}`, async () => {
-        const o = openings.current.begin()
+        const o = begin()
         if (isProject) return openProject(o, await file.text(), file.name)
         await openMolecule(o, await file.arrayBuffer(), file.name, { kind: 'file', id: file.name.replace(/\.(pdb|ent|cif|mmcif)(\.gz)?$/i, ''), name: file.name }, { viewName: 'front' })
       })
     },
-    [guard, openMolecule, openProject],
+    [guard, begin, openMolecule, openProject],
   )
 
   // The first molecule: the PDB-101 HDAC8 picture's.
@@ -703,10 +739,110 @@ export default function App() {
     }
   }, [doc, appearance, preset, recipe, viewName, sheet, exportOptions, emphasis, save])
 
+  const collectedNow = useRef<number[]>([])
+  const onCollect = useCallback((spheres: number[]) => {
+    collectedNow.current = spheres
+  }, [])
+  const startProbe = useCallback(async () => {
+    const asked = doc
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    let code
+    try {
+      code = (await import('./components/Probe')).default
+    } catch {
+      // A newer version went live since this page was opened, or the connection is gone.
+      setStatus({ text: 'The experiment couldn’t be loaded. Save your project, then reload the page to try again.', tone: 'warn' })
+      return
+    }
+    // The app stayed usable while the code loaded: another molecule, a dialog or the drawing set may be there now.
+    if (!viewport.current || asked !== now.current.doc || !now.current.canFeel) return
+    setProbeCode(() => code)
+    setPickingResidues(false)
+    setStatus(null)
+    setProbe({ view: viewport.current.getView(), opener })
+  }, [doc])
+
+  // After Keep, fitted once the drawing is itself again (a cartoon, say) and has its new callouts, so both are in the frame.
+  const refit = useRef(false)
+  useEffect(() => {
+    if (probe || !refit.current) return
+    refit.current = false
+    const t = window.setTimeout(() => {
+      const v = viewport.current
+      if (v) setView(v.fitTo(v.getView().rotation))
+    })
+    return () => clearTimeout(t)
+  }, [probe])
+
+  /** Ends the water probe: back to the drawing as it was, or with the residues it touched as highlights. */
+  const endProbe = useCallback(
+    (keep: number[]) => {
+      const v = viewport.current
+      if (!probe || !v || !structure || !list) return
+      setProbe(null)
+      const unused = keep.length ? [] : collectedNow.current
+      setCollected(unused.length ? { atoms: geometryKey, spheres: unused } : null)
+      // Focus goes back to the button it was opened with. The page stays at the drawing: on a phone the button is far below.
+      const opener = probe.opener
+      window.setTimeout(() => opener?.focus({ preventScroll: true }))
+      let next = emphasis
+      for (const sphere of keep) {
+        const h = highlightFor(structure, list.atom[sphere], next.highlights, [list.colours.chain[structure.chain[list.atom[sphere]]], list.colours.ligand])
+        if (!next.highlights.some((x) => residueKey(x.chain, x.resSeq, x.insCode) === residueKey(h.chain, h.resSeq, h.insCode))) next = { ...next, highlights: [...next.highlights, h] }
+      }
+      const count = next.highlights.length - emphasis.highlights.length
+      if (!count) {
+        v.setView(probe.view)
+        if (keep.length) setStatus({ text: 'Those residues are highlighted already.', tone: 'info' })
+        if (unused.length) setStatus({ text: `Left without highlighting. The ${unused.length === 1 ? 'residue' : `${unused.length} residues`} you collected will be there if you feel it again.`, tone: 'info' })
+        return
+      }
+      setStepBack({ kept: next, atoms: geometryKey, count, emphasis, view: probe.view, viewName })
+      setEmphasis(next)
+      edited()
+      // The side it was felt from, whole again.
+      const rotation = v.getView().rotation
+      refit.current = true
+      if (rotation.some((x, i) => Math.abs(x - probe.view.rotation[i]) > 1e-6)) {
+        namedRotation.current = null
+        setViewName('free')
+      }
+      setStatus({ text: `Highlighted ${count === 1 ? 'the residue' : `the ${count} residues`} you collected. ⌘Z takes ${count === 1 ? 'it' : 'them'} back.`, tone: 'info' })
+    },
+    [probe, structure, list, emphasis, viewName, edited, geometryKey],
+  )
+  const canStepBack = stepBack !== null && stepBack.kept === emphasis && stepBack.atoms === geometryKey && !probe
+  const takeBack = useCallback(() => {
+    if (!stepBack || !canStepBack || !viewport.current) return
+    setEmphasis(stepBack.emphasis)
+    viewport.current.setView(stepBack.view)
+    setView(stepBack.view)
+    setViewName(stepBack.viewName)
+    namedRotation.current = stepBack.viewName === 'free' ? null : stepBack.view.rotation
+    setStepBack(null)
+    edited()
+    setStatus({ text: 'Took the highlights back.', tone: 'info' })
+  }, [stepBack, canStepBack, edited])
+  const endNow = useRef(endProbe)
+  useLayoutEffect(() => {
+    endNow.current = endProbe
+  })
+  const probeOut = probe !== null
+  useEffect(() => {
+    if (!probeOut) return
+    layers.add('probe', () => endNow.current([]))
+    return () => layers.remove('probe')
+  }, [probeOut, layers])
+
   // Shortcuts.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialog) return
+      if (dialogOpen) return
+      if (probeOut) {
+        // Its own keys only; the browser's save and open dialogs stay shut, as they do in the app.
+        if ((e.metaKey || e.ctrlKey) && /^[ose]$/i.test(e.key)) e.preventDefault()
+        return
+      }
       const t = e.target as HTMLElement
       // Keys go to fields that take them (text, numbers, sliders, lists); a ticked box keeps the shortcuts.
       const typing = t.closest('input:not([type=checkbox]):not([type=radio]), select, textarea') !== null
@@ -722,6 +858,9 @@ export default function App() {
         } else if (k === 'e') {
           e.preventDefault()
           void doExport()
+        } else if (k === 'z' && !e.shiftKey && !typing && canStepBack) {
+          e.preventDefault()
+          takeBack()
         }
         return
       }
@@ -802,7 +941,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [dialog, saveProject, doExport, showView, hasLigand, updateSheet, sheet.layout, pickingResidues])
+  }, [dialogOpen, saveProject, doExport, showView, hasLigand, updateSheet, sheet.layout, pickingResidues, probeOut, canStepBack, takeBack])
 
   // Warn before leaving with unsaved changes.
   useEffect(() => {
@@ -880,7 +1019,7 @@ export default function App() {
       <TooltipLayer />
       <ZoneStrips sheet={sheetEl} />
       <div className="frame">
-        <header className="tb-head">
+        <header className="tb-head" inert={probeOut}>
           <div className="brand">
             <Logo />
             <div>
@@ -943,11 +1082,13 @@ export default function App() {
               onOpenView={(v) => showView(v)}
               onEngineError={onEngineError}
               seeAs={seeAs}
+              bare={probeOut}
             >
+              {probe && Probe && structure && list && <Probe viewport={viewport} structure={structure} list={list} paused={dialogOpen} start={collected?.atoms === geometryKey ? collected.spheres : NONE} onCollect={onCollect} onEnd={endProbe} />}
               {!doc && busy && <div className="note mono">{status?.text}</div>}
               {dragging && <div className="drop">Drop a PDB, mmCIF or project file to open it</div>}
             </Viewport>
-            <div className="model-tb">
+            <div className="model-tb" inert={probeOut}>
               <div data-tip="The view’s number and name, as on a drawing sheet.">
                 <span className="model-k">{sheet.layout === 'set' ? '1–4' : VIEW_NUMBER[viewName]}</span>
                 <span>{viewTitle}</span>
@@ -985,7 +1126,7 @@ export default function App() {
               </div>
             </div>
           </section>
-          <aside className="panel" aria-label="Controls">
+          <aside className="panel" aria-label="Controls" inert={probeOut}>
             <div className="tabs" role="tablist" aria-label="Panels">
               {(['molecule', 'look', 'sheet'] as const).map((t) => (
                 <button
@@ -1040,6 +1181,25 @@ export default function App() {
                   onPicking={setPickingResidues}
                   onFace={faceHighlight}
                 />
+              )}
+              {tab === 'molecule' && structure && (
+                <Section title="Experiment">
+                  <div className="inline">
+                    <Button
+                      tip="Become a probe the size of a water molecule and feel the shape by hand: it slows uphill and settles in dips. The residues you collect become highlights."
+                      disabled={sheet.layout === 'set' || !list?.count}
+                      disabledTip={sheet.layout === 'set' ? 'Choose one view first: the probe needs a single drawing.' : 'Nothing is drawn, so there is nothing to feel.'}
+                      onClick={() => void startProbe()}
+                    >
+                      Feel it as water…
+                    </Button>
+                    {canStepBack && (
+                      <Button tip="Take away the highlights made with the water molecule, and go back to the view before." keyHint="⌘Z" onClick={takeBack}>
+                        Take back {stepBack.count === 1 ? 'the residue' : `the ${stepBack.count} residues`}
+                      </Button>
+                    )}
+                  </div>
+                </Section>
               )}
               {tab === 'look' && <LookPanel recipe={recipe} preset={preset} basePreset={basePreset} onPreset={choosePreset} update={updateRecipe} appearance={appearance} updateAppearance={updateAppearance} />}
               {tab === 'sheet' && (
@@ -1109,6 +1269,19 @@ export default function App() {
       {dialog === 'help' && <HelpDialog version={VERSION} onClose={closeDialog} onQuickStart={() => setDialog('quick')} />}
       {dialog === 'quick' && (
         <QuickStart onClose={closeDialog} />
+      )}
+      {!dialog && question && (
+        <ConfirmDialog
+          key="question"
+          title={question.title}
+          body={question.body}
+          confirm={question.confirm}
+          onCancel={closeDialog}
+          onConfirm={() => {
+            setQuestion(null)
+            question.answer(true)
+          }}
+        />
       )}
       {dialog && typeof dialog === 'object' && (
         <ConfirmDialog

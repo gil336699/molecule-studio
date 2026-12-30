@@ -60,7 +60,7 @@ The panel ends in a title block with the PDB ID (linked to RCSB), the atom count
 - Hovering over the molecule names the atom under the pointer: residue, number and insertion code, atom, chain and molecule.
 - Adding a residue by number says when the file has no such residue, and that the numbers are the file's own, which can differ from UniProt's.
 - Opening or exporting reports in the title strip. Routine messages fade. Problems stay until the next action, and their advice fits the numbers (for example: "That's 18 000 × 12 000 px; browsers can't save images over 16384 px a side").
-- Before anything replaces unsaved work, the app asks in its own dialog. Leaving the page with unsaved changes asks too.
+- Before anything replaces unsaved work, the app asks in its own dialog, also when you changed the drawing while a molecule was still loading (only turning or zooming it doesn't count). Back closes an open dialog before it leaves the page. Leaving the page with unsaved changes asks too.
 
 ## Workflow
 
@@ -213,6 +213,15 @@ A highlight without a callout is named in the legend. The callouts follow techni
 - **Face** turns the molecule so the residue's middle faces you, and names the view after the callout ("Facing catalytic Tyr306").
 - **The drawing set** draws no callouts: its legend names every highlighted residue instead. A legend too long for the top-right view moves to a band under the four views, and the Sheet tab says when that leaves the views small.
 
+### Experiment: feel it as water
+
+Molecule › Experiment › **Feel it as water…** makes you a probe the size of a water molecule. The pointer pulls the probe over the drawing as if by a thread: it slows uphill, runs down by itself and settles in dips until you pull harder, so your hand can find grooves and pockets in the surface. It starts at a ligand, if one is drawn. The bar under the drawing names what you touch, and a click or tap on the drawing collects those residues (not ligands or ions, which have their own colour and legend row). Click there again to drop them. **Highlight** ends it and gives each collected residue its callout; ⌘Z takes them back. Esc, Back or **Leave** returns to the drawing as it was, and what you collected is there the next time. Nothing changes for a drawing that never uses it, and its code loads only when it is opened.
+
+- **By mouse** the probe follows the pointer, and dragging still turns the molecule. The red thread shows how hard you pull. **By touch** one finger pulls it from anywhere on the drawing, so the finger never covers it, and Turn turns the molecule 45°. **By keyboard** the arrows pull it (a few presses to climb out of a groove), Shift and the arrows turn, Return collects.
+- **The probe** is the one used to define the molecular surface: a sphere 1.4 Å in radius, the usual stand-in for a water molecule (Richards 1977). It lies on the atoms, which show as spheres meanwhile, at the radii the app gives them. It feels your side of the molecule only: it can't go under an overhang or into a closed cavity. Turn the molecule to feel pockets that face another way. A residue counts as touched when one of its atoms is within 0.35 Å of the probe's surface.
+- **What the names mean.** The residues named are only those the probe touches at that one spot, usually one to three. They are not the full lining of a pocket: to list a binding site, use distances from the ligand. Where the probe settles is not a predicted water site.
+- **The feeling** is an illusion of the hand made by a pointer that lags on slopes, known as pseudo-haptics ([Lécuyer, Burkhardt and Etienne 2004](https://www.researchgate.net/publication/221516086_Feeling_bumps_and_holes_without_a_haptic_interface_The_perception_of_pseudo-haptic_textures)). How strongly a slope holds is the app's choice. It is geometry only: no charges, no hydrogen bonds, no energy. [HaptiMol ISAS](https://bmcstructbiol.biomedcentral.com/articles/10.1186/1472-6807-9-69) (2009) let people feel a protein with a water-sized probe on a force-feedback device.
+
 ### Membranes, lipids and nucleic acids
 
 - **Lipids and detergents** are a part of their own, pale yellow by default, with their own colour, switch and legend row. They are known by their Chemical Component Dictionary codes (each one checked against the dictionary): phospholipids, sphingosine, sterols, fatty acids, monoolein, glycolipids, archaeal lipids and the alkanes built where only a tail is seen, and the detergents used to purify membrane proteins. A drug a structure was solved with stays a ligand.
@@ -254,6 +263,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | | Colours | Colours from: Roles or File order. Colour by: molecule, chain, one colour or element; the one colour. The colour check and Fix colours (or Use roles); reset colours; Preview as: As drawn, Red–green, Gray |
 | | Biological assembly | The atoms as written, or an assembly the file defines, named as the file names it ("complete icosahedral assembly · 60 copies", "monomeric · chain B") |
 | | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
+| | Experiment | Feel it as water: Turn, Highlight, Leave; Take back |
 | Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed: click it again, or Reset under the list, to go back to its own settings; the colours and the way of drawing stay) |
 | | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, fit lines to the size, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline, fit lines to the size |
 | | Shadows | On or off, darkest, reach |
@@ -284,6 +294,7 @@ A highlight without a callout is named in the legend. The callouts follow techni
 | ⌘O | Open a file |
 | ⌘S | Save the project |
 | ⌘E | Export |
+| ⌘Z | Take back the residues collected as a water molecule |
 | ? | Help |
 
 ## How it works

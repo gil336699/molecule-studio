@@ -170,7 +170,7 @@ function readEmphasis(value: unknown): Emphasis {
   out.mute = value.mute === true
   out.style = oneOf(value.style as Emphasis['style'], ['note', 'balloon', 'label'], out.style)
   if (!Array.isArray(value.highlights)) return out
-  for (const h of value.highlights.slice(0, 50)) {
+  for (const h of value.highlights.slice(0, 500)) {
     if (!isObject(h) || typeof h.chain !== 'string' || !Number.isInteger(h.resSeq)) continue
     const item: Highlight = {
       chain: h.chain,

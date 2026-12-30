@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 2026-12-30
+
+New, as an experiment:
+
+- **Feel it as water** (Molecule › Experiment, at the end of the tab). You become a probe the size of a water molecule and move over the drawing by hand. It slows uphill and settles in dips until you pull harder, so you feel the shape. By mouse, touch or arrow keys. The bar names what you touch; click or tap to collect the residues, and Highlight gives them callouts. ⌘Z takes them back. Esc returns to the drawing as it was.
+
+Fixed:
+
+- **You can type any size and resolution.** Before, the Resolution box put the old number back at the first key, so 300 dpi could only be reached with the arrows, and clearing Width before typing 120 gave 8120.
+- **A slow download no longer replaces newer work.** Before, if you opened another molecule while one was still downloading, the slow one replaced it when it arrived. And changes made while waiting were lost without a question. Now the molecule chosen last stays, and the app asks before it replaces changes.
+- **A failed open keeps the unsaved mark.** Before, choosing “Discard and open” for an entry that couldn’t be opened kept your drawing but marked it as saved, so the page could be closed without a warning.
+- **Back closes Help and other dialogs.** Before, it left the app.
+- **Lists in Safari** are as tall as the other controls (22 to 25 px before, 44 px now on touch screens) and drawn in the sheet’s style.
+- **On touch screens every button is at least 44 px wide** (?, Fit, Add, Å, in and px were 33 to 42), and text boxes use 16 px type, so an iPhone doesn’t zoom the page when you tap one.
+- **Colour chips end at their ring,** as in the legend. Before, the colour spilled past it.
+- **An Export button that can’t be used is readable** (dark grey on black before).
+- **A gzipped file cut short says so.** Before, it read “Failed to fetch”.
+- On touch screens a highlight’s colour chip no longer covers the first letter of its name.
+- Help lists picking residues and Esc, and the PDB ID box’s example is no longer in capitals.
+
 ## 0.5.3 2026-12-28
 
 - The app opens in browsers that block its storage, for example with “block all cookies” on. Before, the page stayed blank. The app works as usual there, but it can’t remember that you closed the quick start, so that shows on each visit.

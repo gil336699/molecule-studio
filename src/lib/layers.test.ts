@@ -73,6 +73,16 @@ describe('Back closes what is open first', () => {
     press(-1)
     expect(closed).toBe(1)
   })
+  it('goes back once for each layer when two close together, and no further', () => {
+    const { layers, h, settle, at } = browser()
+    layers.add('drop', () => {})
+    layers.add('confirm', () => {})
+    layers.remove('confirm')
+    layers.remove('drop')
+    settle()
+    expect(at()).toBe(0)
+    expect(h.left).toBe(false)
+  })
   it('clears an entry left by a reload, and by Forward', () => {
     const { layers, press, settle, at } = browser([null, { layer: 1 }])
     layers.start()
