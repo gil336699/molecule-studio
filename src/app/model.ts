@@ -209,10 +209,13 @@ export interface LegendRow {
   number?: number
 }
 
+/** A chain's ID as shown: simulation files often leave it blank. */
+export const chainName = (id: string) => id.trim() || '–'
+
 /** "A–N" for a run of single-letter chains in order, else "A, C, F". */
 export function chainList(ids: string[]): string {
   const run = ids.length > 2 && ids.every((id, i) => id.length === 1 && (i === 0 || id.charCodeAt(0) === ids[i - 1].charCodeAt(0) + 1))
-  return run ? `${ids[0]}–${ids[ids.length - 1]}` : ids.join(', ')
+  return run ? `${ids[0]}–${ids[ids.length - 1]}` : ids.map(chainName).join(', ')
 }
 
 /** A ligand or ion's name as the file gives it, tidied ("TRICHOSTATIN A" → "Trichostatin A"), or '' if it gives none. */
@@ -268,7 +271,7 @@ export function describeSphere(s: Structure, info: MoleculeInfo, list: DrawList,
   const ins = s.insCode[i] ? String.fromCharCode(s.insCode[i]) : ''
   // An ion is one atom named like its residue ("CA 389 CA" reads like an alpha carbon): name it instead.
   const head = kind === KIND.ion ? `${het || `${res} ion`} ${s.resSeq[i]}${ins}` : `${res} ${s.resSeq[i]}${ins} ${atom}`
-  return [head, `chain ${chain.id.trim() || '–'}`, what].filter(Boolean).join(' · ') + copy
+  return [head, `chain ${chainName(chain.id)}`, what].filter(Boolean).join(' · ') + copy
 }
 
 /** Length, width and depth of what is drawn, along its own axes (longest first), spheres included, in Å. */

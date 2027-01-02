@@ -119,6 +119,20 @@ function fixedRect(stage: PlanInput['stage'], o: ExportOptions): Rect {
   return { x: (stage.width - w) / 2, y: (stage.height - h) / 2, w, h }
 }
 
+/**
+ * How much the scale (px per Å) changes when a view set on one stage is shown on another, so the picture stays the
+ * same: by the frame for a fixed shape, which is what the file holds, else so all that was on the stage stays on it.
+ */
+export function stageRatio(from: PlanInput['stage'], to: PlanInput['stage'], o: ExportOptions): number {
+  if (o.shape === 'fixed') return fixedRect(to, o).w / fixedRect(from, o).w
+  return Math.min(to.width / from.width, to.height / from.height)
+}
+
+/** Whether a frame lies on the stage, whole. */
+export function onStage(r: Rect, stage: PlanInput['stage']): boolean {
+  return r.x >= -0.5 && r.y >= -0.5 && r.x + r.w <= stage.width + 0.5 && r.y + r.h <= stage.height + 0.5
+}
+
 /** Whether the scale bar must sit over the legend: a bar is at most a fifth of the frame, right of 0.8 of it less 40. */
 function stackBar(sheet: SheetOptions, legend: { w: number; h: number }, frameSheetWidth: number): boolean {
   return sheet.layout === 'single' && sheet.legend && sheet.scaleBar && legend.h > 0 && 16 + legend.w + 8 > 0.8 * frameSheetWidth - 40

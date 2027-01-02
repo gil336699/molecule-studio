@@ -1,11 +1,11 @@
 // The Molecule tab: where the molecule comes from, its parts as a schedule with colours and toggles, and what else
 // is drawn (ligands, ions, water, hydrogens, the biological assembly, how colours are given).
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react'
-import { accentStrength, colourProblems, DEFAULT_HUES, fixPicks, strengthOf, trialPick, type Appearance, type ColorBy, type Colours, type PaletteKind } from '../molecule/appearance'
+import { accentStrength, colourProblems, DEFAULT_HUES, handColours, resetColours, fixPicks, strengthOf, trialPick, type Appearance, type ColorBy, type Colours, type PaletteKind } from '../molecule/appearance'
 import type { SeeAs } from '../molecule/colour'
 import { FAMILIES, pickerTints, tenthsKey, tone, type Check as ColourCheck, type Tenths } from '../molecule/palette'
 import { DETERGENTS, type Structure } from '../molecule/structure'
-import { assemblyLabel, hex, hueColor, partColor, type MoleculeInfo } from '../app/model'
+import { assemblyLabel, chainName, hex, hueColor, partColor, type MoleculeInfo } from '../app/model'
 import { cleanPdbId, SAMPLES } from '../app/samples'
 import { Button, Check, Section, Seg, type SegOption } from './controls'
 import { REP_NAMES, type RepKind } from '../molecule/representation'
@@ -104,7 +104,7 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
     const p = colours!.scene.parts[pi]
     const e = info?.entities.find((x) => x.index === p.group)
     if (!e) return p.name
-    return p.key.startsWith('chain:') ? `${e.base}, chain ${p.key.slice(6)}` : e.name
+    return p.key.startsWith('chain:') ? `${e.base}, chain ${chainName(p.key.slice(6))}` : e.name
   }
   /** What a failing check says on the part (or ligand) row it marks. */
   const explain = (k: ColourCheck, self: number) =>
@@ -120,8 +120,8 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
   const rows =
     info && structure
       ? (byChain
-          ? info.entities.flatMap((e) => e.chains.map((c) => ({ key: `chain:${c.id}`, name: e.base, sub: `Chain ${c.id}`, chains: [c] })))
-          : info.entities.map((e) => ({ key: `entity:${e.index}`, name: e.base, sub: e.chains.length > 1 ? `Chains ${e.chains.map((c) => c.id).join(', ')}` : `Chain ${e.chains[0].id}`, chains: e.chains }))
+          ? info.entities.flatMap((e) => e.chains.map((c) => ({ key: `chain:${c.id}`, name: e.base, sub: `Chain ${chainName(c.id)}`, chains: [c] })))
+          : info.entities.map((e) => ({ key: `entity:${e.index}`, name: e.base, sub: e.chains.length > 1 ? `Chains ${e.chains.map((c) => chainName(c.id)).join(', ')}` : `Chain ${chainName(e.chains[0].id)}`, chains: e.chains }))
         ).map((r) => {
           // The part this row is drawn as: none when all its chains are hidden.
           const drawn = r.chains.find((c) => (colours?.partOfChain[c.index] ?? -1) >= 0)
@@ -134,7 +134,7 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
       : []
   const swatchesOn = a.colorBy === 'molecule' || a.colorBy === 'chain'
   const ligandClashes = problems.clashes.filter((k) => k.what === 'ligand')
-  const handPicked = Object.keys(a.picks).length + Object.keys(a.hueOverrides).length
+  const handPicked = handColours(a)
 
   /** The picker under a part's row: tints in the roles system, else the 12 hues of the file-order colours. */
   const pickerFor = (key: string, hue: number | undefined, onHue: (h: number) => void, saturation: number, accent = false): ReactNode =>
@@ -379,7 +379,7 @@ export function MoleculePanel({ structure, info, appearance: a, update, sourceId
                 <span className="muted" style={{ fontSize: 'var(--step--1)' }}>
                   {handPicked} colour{handPicked > 1 ? 's' : ''} chosen by hand
                 </span>
-                <Button small tip="Go back to the standard colours for every part." onClick={() => update((x) => ({ ...x, hueOverrides: {}, picks: {} }))}>
+                <Button small tip="Go back to the standard colours for every part." onClick={() => update(resetColours)}>
                   Reset colours
                 </Button>
               </div>

@@ -307,7 +307,7 @@ input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
 .edited { font-size: var(--step-note); }
 .label-row { font: var(--step--1) var(--mono); color: var(--ink-2); margin: 2px 0 4px; }
 input.color { width: 44px; height: var(--target); border: var(--rule) solid var(--line); background: var(--paper); padding: 2px; cursor: pointer; border-radius: 0; }
-.actions .status { flex: 1 1 12rem; text-align: right; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.actions .status { flex: 1 1 12rem; text-align: right; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 3; line-height: 1.3; -webkit-box-orient: vertical; }
 .tblock a { color: inherit; text-decoration-color: var(--red); text-underline-offset: 3px; }
 .sheet[data-dragging] .stage { outline: none; }
 
@@ -322,6 +322,8 @@ input.color { width: 44px; height: var(--target); border: var(--rule) solid var(
   .frame { height: auto; }
   .tb-head { grid-template-columns: 1fr 1fr; }
   .tb-head .actions { grid-column: 1 / -1; border-left: 0; border-top: var(--rule) solid var(--line); justify-content: flex-start; }
+  /* A touch screen has no tooltip for the rest of a long message. */
+  .actions .status { -webkit-line-clamp: 6; }
   .body { grid-template-columns: 1fr; }
   .drawing { grid-template-rows: minmax(22rem, 62vh) auto; }
   .panel { border-left: 0; border-top: var(--rule) solid var(--line); }

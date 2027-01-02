@@ -16,13 +16,16 @@ import type { LegendRow } from '../app/model'
 import type { CalloutStyle } from '../molecule/highlight'
 import type { Anchor } from '../lib/callouts'
 import { FONTS, type Item } from '../lib/scene'
-import { fitView, legendSize, localDate, overlayItems, planSheet, scaleLabel, setCells as layoutCells, titleCells, type Rect, type SheetPlan, type TitleInfo } from '../lib/sheetLayout'
+import { fitView, legendSize, localDate, onStage, overlayItems, planSheet, scaleLabel, setCells as layoutCells, stageRatio, titleCells, type Rect, type SheetPlan, type TitleInfo } from '../lib/sheetLayout'
 import { fromPx } from '../lib/units'
 import { turn } from '../lib/turn'
 
 export interface ViewportHandle {
   getView(): ViewState
+  /** Shows a view; one set on another stage is scaled to show the same picture on this one. */
   setView(v: ViewState): void
+  /** After a change of what is drawn: fits it again if its frame was on the stage and no longer is. Null if it stays. */
+  keepFramed(): ViewState | null
   /** Moves the view a little, as part of a longer move: a draft now, the full picture once it settles. */
   glide(v: ViewState): void
   /** Turns to `rotation` and fits the molecule in the frame. */
@@ -54,7 +57,8 @@ interface Props {
   /** Leaves the frame and the marks out: the drawing is being explored, not laid out. */
   bare?: boolean
   onPick: (sphere: number) => void
-  onViewChange: (v: ViewState) => void
+  /** `byStage`: the stage changed its size, not the user the view. */
+  onViewChange: (v: ViewState, byStage?: boolean) => void
   onOpenView: (view: DrawingView) => void
   onEngineError: (message: string) => void
   children?: ReactNode
@@ -73,6 +77,11 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const engine = useRef<MoleculeRenderer | null>(null)
   const view = useRef<ViewState>({ rotation: [0, 0, 0, 1], pan: [0, 0], scale: 10 })
   const size = useRef({ width: 1, height: 1, dpr: 1 })
+  /** The view as last set, by the user, a fit or a file, and the stage it was set on: what a new stage size scales from. */
+  const held = useRef<{ view: ViewState; stage: { width: number; height: number }; fitted: boolean } | null>(null)
+  /** The frame, as last drawn, was on the stage; and it was so just before the spheres changed. */
+  const drawnFramed = useRef(false)
+  const wasFramed = useRef(false)
   const sched = useRef({ raf: 0, timer: 0, idle: 0, pending: null as Quality | null })
   const lastKey = useRef('')
   const listRef = useRef<DrawList | null>(null)
@@ -103,11 +112,42 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     return { box, callouts: c, planes, plan: planSheet({ stage: size.current, view: v, box, sheet: s, options: o, recipe: r, legend: rows, callouts: c, planes }) }
   }, [])
 
+  const hold = useCallback((fitted = false) => {
+    const { width, height } = size.current
+    held.current = { view: copyView(view.current), stage: { width, height }, fitted }
+  }, [])
+
+  /** Whether the crop's frame is on the stage; the other shapes always are. */
+  const framed = useCallback(() => {
+    const { sheet: s, options: o } = latest.current
+    return !listRef.current?.count || s.layout === 'set' || o.shape !== 'molecule' || onStage(planFor(view.current).plan.rect, size.current)
+  }, [planFor])
+
+  /** The view that fits the molecule in the frame, turned by `rotation`. */
+  const fittedView = useCallback((rotation: ViewState['rotation']): ViewState => {
+    const l = listRef.current
+    if (!l) return { rotation, pan: [0, 0], scale: view.current.scale }
+    const { width, height } = size.current
+    const { sheet: s, options: o, legend: rows, recipe: r, callouts: notes } = latest.current
+    const fit = fitView({
+      stage: { width, height },
+      box: drawnBox(l, rotation),
+      planes: planesInView(l.membrane, rotation),
+      sheet: s,
+      options: o,
+      recipe: r,
+      legend: rows,
+      callouts: s.layout === 'single' ? notes(rotation) : undefined,
+    })
+    return { rotation, pan: fit.pan, scale: clampScale(fit.scale) }
+  }, [])
+
   const updateMarks = useCallback(() => {
     const l = listRef.current
     if (!l || !l.count) return setOverlay(null)
     const { sheet: s, options: o, title: info } = latest.current
     const { box, plan, callouts: c, planes } = planFor(view.current)
+    drawnFramed.current = onStage(plan.rect, size.current)
     if (s.layout === 'set') return setOverlay({ plan, items: [] })
     const scale = view.current.scale
     const items = overlayItems({
@@ -166,6 +206,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
 
   /** A step of a drag, pinch or key: a draft now, the full picture once it settles. */
   const interact = useCallback(() => {
+    hold()
     setMoving(true)
     setHover(null)
     request('draft')
@@ -173,9 +214,9 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     clearTimeout(s.idle)
     s.idle = window.setTimeout(() => {
       request('final')
-      changed.current({ ...view.current, rotation: [...view.current.rotation], pan: [...view.current.pan] })
+      changed.current(copyView(view.current))
     }, SETTLE_MS)
-  }, [request])
+  }, [request, hold])
 
   // The engine, once.
   useEffect(() => {
@@ -226,11 +267,20 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     size.current = { width: w, height: h, dpr }
     engine.current?.resize(w, h, dpr)
     setFrame({ width: w, height: h })
+    // The same picture on the new stage. A crop that was fitted is fitted again, to use the room; a fixed frame is what
+    // the file holds, so there, and for any view set by hand, the scale follows the frame. It is worked
+    // out from the view as last set, so a window made smaller and larger again brings back exactly what was there.
+    const was = held.current
+    if (was && listRef.current) {
+      const { options: o } = latest.current
+      view.current = was.fitted && o.shape !== 'fixed' ? fittedView(was.view.rotation) : { ...copyView(was.view), scale: clampScale(was.view.scale * stageRatio(was.stage, size.current, o)) }
+      changed.current(copyView(view.current), true)
+    }
     // Resizing clears the canvas, so draw again, whoever measured: a move to a screen of another pixel ratio
     // changes no CSS size, so the resize observer never hears of it.
     request('final')
     return true
-  }, [request])
+  }, [request, fittedView])
 
   // Size.
   useEffect(() => {
@@ -243,6 +293,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
 
   // The molecule: new spheres, or the same spheres recoloured.
   useEffect(() => {
+    wasFramed.current = geometryKey !== lastKey.current && drawnFramed.current
     listRef.current = list
     const r = engine.current
     if (!r || !list) return
@@ -333,28 +384,12 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   const fitTo = useCallback(
     (rotation: [number, number, number, number]): ViewState => {
       measure()
-      const l = listRef.current
-      const { width, height } = size.current
-      if (!l) {
-        view.current = { rotation, pan: [0, 0], scale: view.current.scale }
-      } else {
-        const { sheet: s, options: o, legend: rows, recipe: r, callouts: notes } = latest.current
-        const fit = fitView({
-          stage: { width, height },
-          box: drawnBox(l, rotation),
-          planes: planesInView(l.membrane, rotation),
-          sheet: s,
-          options: o,
-          recipe: r,
-          legend: rows,
-          callouts: s.layout === 'single' ? notes(rotation) : undefined,
-        })
-        view.current = { rotation, pan: fit.pan, scale: clampScale(fit.scale) }
-      }
+      view.current = fittedView(rotation)
+      hold(true)
       request('final')
-      return { ...view.current }
+      return copyView(view.current)
     },
-    [measure, request],
+    [measure, request, fittedView, hold],
   )
 
   // A new shape of frame (a crop, or a fixed shape of another aspect) refits the molecule in it.
@@ -384,10 +419,8 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     roomKey.current = { geometry: geometryKey, key }
     // A new molecule (or new atoms shown) is fitted by its own opening: the view here may still be the last one's.
     if (last.geometry !== geometryKey || key === last.key) return
-    const r = planFor(view.current).plan.rect
-    const s = size.current
-    if (r.x < -0.5 || r.y < -0.5 || r.x + r.w > s.width + 0.5 || r.y + r.h > s.height + 0.5) changed.current(fitTo(view.current.rotation))
-  }, [legend, callouts, sheet.legend, layout, options.shape, options.unit, options.lettering, options.width, geometryKey, planFor, fitTo])
+    if (!framed()) changed.current(fitTo(view.current.rotation))
+  }, [legend, callouts, sheet.legend, layout, options.shape, options.unit, options.lettering, options.width, geometryKey, framed, fitTo])
 
   const nudge = useCallback(
     (kind: 'turn' | 'move' | 'zoom', dx: number, dy: number) => {
@@ -403,17 +436,28 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   useImperativeHandle(
     ref,
     () => ({
-      getView: () => ({ rotation: [...view.current.rotation], pan: [...view.current.pan], scale: view.current.scale }),
+      getView: () => ({ ...copyView(view.current), stage: [size.current.width, size.current.height] }),
       setView: (v) => {
-        view.current = { rotation: [...v.rotation], pan: [...v.pan], scale: v.scale }
+        measure()
+        const from = v.stage && { width: v.stage[0], height: v.stage[1] }
+        view.current = { ...copyView(v), scale: clampScale(v.scale * (from ? stageRatio(from, size.current, latest.current.options) : 1)) }
+        // A project from before 0.7.0 doesn't say which stage it was framed on: its crop is fitted if it runs off this one.
+        if (!from && !framed()) view.current = fittedView(view.current.rotation)
+        hold()
         // A drag or a step still settling belonged to the view before this one.
         clearTimeout(sched.current.idle)
         pointers.current.clear()
         setMoving(false)
         request('final')
       },
+      keepFramed: () => {
+        const lost = wasFramed.current && !framed()
+        wasFramed.current = false
+        return lost ? fitTo(view.current.rotation) : null
+      },
       glide: (v) => {
-        view.current = { rotation: [...v.rotation], pan: [...v.pan], scale: clampScale(v.scale) }
+        view.current = { ...copyView(v), scale: clampScale(v.scale) }
+        hold()
         setMoving(true)
         request('draft')
         const s = sched.current
@@ -433,7 +477,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       },
       nudge,
     }),
-    [fitTo, measure, nudge, request],
+    [fitTo, fittedView, framed, hold, measure, nudge, request],
   )
 
   const dragMode = useRef<'turn' | 'move'>('turn')
@@ -682,6 +726,8 @@ function FrameMarks({ plan, stage, options: o, hide }: { plan: SheetPlan; stage:
     </svg>
   )
 }
+
+const copyView = (v: ViewState): ViewState => ({ rotation: [...v.rotation], pan: [...v.pan], scale: v.scale })
 
 function clampScale(s: number) {
   return Math.min(400, Math.max(0.05, s))

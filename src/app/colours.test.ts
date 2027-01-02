@@ -3,12 +3,12 @@
 import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { buildDrawList, colourProblems, DEFAULT_APPEARANCE, fixPicks, trialPick, type Appearance } from '../molecule/appearance'
+import { buildDrawList, colourProblems, DEFAULT_APPEARANCE, fixPicks, handColours, resetColours, trialPick, type Appearance } from '../molecule/appearance'
 import { difference, hsvToRgb, seeAsMatrix, type RGB } from '../molecule/colour'
 import { apartFrom, highlightFor, nextHighlightHue } from '../molecule/highlight'
 import { parseStructure } from '../molecule/mmcif'
 import { RULES } from '../molecule/palette'
-import { describeMolecule, legendRows } from './model'
+import { chainList, describeMolecule, legendRows } from './model'
 
 const load = (f: string) => parseStructure(gunzipSync(readFileSync(`test-fixtures/${f}.cif.gz`)).toString(), `${f}.cif`)
 const hb = load('4HHB')
@@ -109,5 +109,24 @@ describe('the preview', () => {
     for (const r of gray.slice(0, 3)) expect(r).toEqual([0.2126, 0.7152, 0.0722, 0, 0])
     expect(gray[3]).toEqual([0, 0, 0, 1, 0])
     for (const r of rows('deutan').slice(0, 3)) expect(r[0] + r[1] + r[2]).toBeCloseTo(1, 4)
+  })
+})
+
+describe('colours chosen by hand', () => {
+  it('counts and resets the ligands’, ions’ and lipids’ colours too', () => {
+    expect(handColours(DEFAULT_APPEARANCE)).toBe(0)
+    const classic: Appearance = { ...DEFAULT_APPEARANCE, palette: 'classic', ligandHue: 300, ionHue: 200, hueOverrides: { 'entity:0': 10 } }
+    expect(handColours(classic)).toBe(3)
+    expect(handColours({ ...DEFAULT_APPEARANCE, lipidHue: 200 })).toBe(1)
+    // The file-order hues aren't drawn by Roles, so Roles doesn't count them.
+    expect(handColours({ ...classic, palette: 'roles' })).toBe(0)
+    expect(resetColours({ ...classic, lipidHue: 200 })).toEqual({ ...DEFAULT_APPEARANCE, palette: 'classic' })
+  })
+})
+
+describe('a chain without an ID', () => {
+  it('is shown as a dash, as the hover text does', () => {
+    expect(chainList([' '])).toBe('–')
+    expect(chainList(['A', ''])).toBe('A, –')
   })
 })

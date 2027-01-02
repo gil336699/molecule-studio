@@ -57,7 +57,10 @@ describe('PDB files', () => {
     expect(tidyName('HISTONE DEACETYLASE 8')).toBe('Histone deacetylase 8')
     expect(tidyName('DNA POLYMERASE')).toBe('DNA polymerase')
     expect(tidyName('  HDAC8  ')).toBe('HDAC8')
-    expect(tidyName('CRYSTAL STRUCTURE OF THE ASYMMETRIC CHAPERONIN COMPLEX GROEL/GROES/(ADP)7')).toBe('Crystal structure of the asymmetric chaperonin complex groel/groes/(ADP)7')
+    expect(tidyName('CRYSTAL STRUCTURE OF THE ASYMMETRIC CHAPERONIN COMPLEX GROEL/GROES/(ADP)7')).toBe('Crystal structure of the asymmetric chaperonin complex GroEL/GroES/(ADP)7')
+    expect(tidyName('GROEL/GROES COMPLEX')).toBe('GroEL/GroES complex')
+    expect(tidyName('PHENYLALANYL-TRNA SYNTHETASE')).toBe('Phenylalanyl-tRNA synthetase')
+    expect(tidyName('SODIUM/POTASSIUM-TRANSPORTING ATPASE')).toBe('Sodium/potassium-transporting ATPase')
     expect(tidyName('HUMAN HBB, E6V MUTANT - BUILT FROM PDB ENTRY 4HHB')).toBe('Human HBB, E6V mutant - built from PDB entry 4HHB')
     expect(tidyName('SATELLITE TOBACCO MOSAIC VIRUS/RNA COMPLEX')).toBe('Satellite tobacco mosaic virus/RNA complex')
     // A letter at the end is a variant's name; elsewhere "A" is an article.

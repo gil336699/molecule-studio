@@ -250,9 +250,14 @@ export function tidyName(name: string): string {
     // A letter that ends the name names a variant, not an article: trichostatin A, coenzyme A.
     if (word.length === 1 && !/[A-Z0-9]/.test(s.slice(at + 1))) return word
     const lower = word.toLowerCase()
+    const own = OWN_CASE.get(lower)
+    if (own) return own
     return isFirst ? lower[0].toUpperCase() + lower.slice(1) : lower
   })
 }
+
+/** Names with capitals of their own, which an entry written all in capitals has lost: as the literature writes them. */
+const OWN_CASE = new Map('GroEL GroES ATPase GTPase NADH NADPH tRNA mRNA rRNA snRNA siRNA'.split(' ').map((w) => [w.toLowerCase(), w]))
 
 /** Short English words that titles write in capitals but aren't codes. */
 const STOP_WORDS = new Set('A AN AND AS AT BY FOR FROM IN INTO OF ON OR THE TO VIA WITH ITS IS ARE BE NOT NEW TWO ONE ALL ION'.split(' '))

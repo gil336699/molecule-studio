@@ -142,7 +142,8 @@ export default function App() {
   // Routine messages fade; warnings stay until the next action.
   useEffect(() => {
     if (!status || status.tone === 'warn') return
-    const t = window.setTimeout(() => setStatus(null), 5000)
+    // Time to read it: 5 s, and longer for a long one.
+    const t = window.setTimeout(() => setStatus(null), Math.max(5000, status.text.length * 60))
     return () => clearTimeout(t)
   }, [status])
 
@@ -333,7 +334,7 @@ export default function App() {
       pending.current = null
       if (p.view) {
         viewport.current.setView(p.view)
-        setView(p.view)
+        setView(viewport.current.getView())
         setViewName(p.viewName)
         namedRotation.current = p.viewName === 'free' ? null : p.view.rotation
       } else {
@@ -360,6 +361,9 @@ export default function App() {
         viewport.current.setView(v)
         setView(v)
       }
+      // More shown (lipids, water): a frame that was on the stage stays on it.
+      const again = viewport.current.keepFramed()
+      if (again) setView(again)
     }
   }, [list, doc, rotationFor, appearance.assembly])
 
@@ -368,10 +372,12 @@ export default function App() {
     now.current = { doc, dirty, canFeel: !dialogOpen && sheet.layout === 'single' && !!list?.count }
     probing.current = probe !== null
   })
-  const onViewChange = useCallback((v: ViewState) => {
+  const onViewChange = useCallback((v: ViewState, byStage = false) => {
     // Looking about with the water probe is not a change of the drawing.
     if (probing.current) return
     setView(v)
+    // The window changed its size: the picture, and what is saved, stays the same.
+    if (byStage) return
     setDirty(true)
     const named = namedRotation.current
     if (named && named.some((x, i) => Math.abs(x - v.rotation[i]) > 1e-6)) {
@@ -793,6 +799,7 @@ export default function App() {
       const count = next.highlights.length - emphasis.highlights.length
       if (!count) {
         v.setView(probe.view)
+        setView(v.getView())
         if (keep.length) setStatus({ text: 'Those residues are highlighted already.', tone: 'info' })
         if (unused.length) setStatus({ text: `Left without highlighting. The ${unused.length === 1 ? 'residue' : `${unused.length} residues`} you collected will be there if you feel it again.`, tone: 'info' })
         return
@@ -816,7 +823,7 @@ export default function App() {
     if (!stepBack || !canStepBack || !viewport.current) return
     setEmphasis(stepBack.emphasis)
     viewport.current.setView(stepBack.view)
-    setView(stepBack.view)
+    setView(viewport.current.getView())
     setViewName(stepBack.viewName)
     namedRotation.current = stepBack.viewName === 'free' ? null : stepBack.view.rotation
     setStepBack(null)
@@ -1038,7 +1045,7 @@ export default function App() {
             </span>
           </div>
           <div className="actions">
-            <span className={`status${shownStatus?.tone === 'warn' ? ' warn' : ''}`} role="status" aria-live="polite">
+            <span className={`status${shownStatus?.tone === 'warn' ? ' warn' : ''}`} role="status" aria-live="polite" data-tip={shownStatus && shownStatus.text.length > 90 ? shownStatus.text : undefined}>
               {shownStatus?.text}
             </span>
             <Button tip="Open a PDB or mmCIF file, or a saved project." keyHint="⌘O" onClick={() => fileInput.current?.click()}>

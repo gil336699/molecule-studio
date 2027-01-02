@@ -247,6 +247,20 @@ export function trialPick(a: Appearance, c: Colours, key: string, t: Tenths): Ch
   return pi < 0 || a.colorBy === 'single' ? [] : p.checks.filter((k) => k.what === 'parts' && (k.a === pi || k.b === pi) && bad(k))
 }
 
+/** The colours chosen by hand that are drawn now: each palette has its own, and the lipids' hue is in both. */
+export function handColours(a: Appearance): number {
+  const d = DEFAULT_APPEARANCE
+  const lipid = +(a.lipidHue !== d.lipidHue)
+  if (a.palette === 'roles') return Object.keys(a.picks).length + lipid
+  return Object.keys(a.hueOverrides).length + lipid + +(a.ligandHue !== d.ligandHue) + +(a.ionHue !== d.ionHue) + +(a.colorBy === 'single' && a.singleHue !== d.singleHue)
+}
+
+/** Every part's colour as the app gives it, nothing chosen by hand. */
+export function resetColours(a: Appearance): Appearance {
+  const { singleHue, ligandHue, ionHue, lipidHue } = DEFAULT_APPEARANCE
+  return { ...a, hueOverrides: {}, picks: {}, singleHue, ligandHue, ionHue, lipidHue }
+}
+
 /**
  * Fix colours: the hand picks to keep, dropping as few as it takes for no failing pair (normal vision or colour-blind)
  * to hold one. Each round drops the pick whose loss leaves the fewest failures, the latest chosen on a tie.

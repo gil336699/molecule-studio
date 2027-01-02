@@ -7,6 +7,8 @@ import { featureOf, LINE_FIT, lineWeights, type LineFit } from './lineWeights'
 import { ATOM_FRAGMENT, ATOM_VERTEX, atomVertex, COMPOSE_FRAGMENT, DOWNSAMPLE_FRAGMENT, FULLSCREEN_VERTEX, JUMP_FRAGMENT, MESH_FRAGMENT, MESH_VERTEX, SEED_FRAGMENT, SHADOW_FRAGMENT } from './shaders'
 
 export interface ViewState {
+  /** The stage's width and height the scale was set on, in CSS px, so another window can show the same picture. */
+  stage?: [number, number]
   /** Rotation of the molecule as a quaternion x, y, z, w. */
   rotation: [number, number, number, number]
   /** Offset of the view centre from the molecule's centre, Å. */

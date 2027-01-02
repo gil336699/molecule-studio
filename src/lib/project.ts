@@ -188,7 +188,7 @@ function readEmphasis(value: unknown): Emphasis {
 /** A saved view: a turn (four numbers, made a unit quaternion), a pan (two) and a scale above 0; else none. */
 function readView(value: unknown): ViewState | undefined {
   if (!isObject(value)) return undefined
-  const { rotation: q, pan, scale } = value
+  const { rotation: q, pan, scale, stage } = value
   if (!Array.isArray(q) || q.length !== 4 || !q.every((v) => typeof v === 'number' && Number.isFinite(v))) return undefined
   const length = Math.hypot(...q)
   if (length < 1e-6) return undefined
@@ -197,6 +197,8 @@ function readView(value: unknown): ViewState | undefined {
     rotation: q.map((v) => v / length) as ViewState['rotation'],
     pan: ok ? (pan as [number, number]) : [0, 0],
     scale: typeof scale === 'number' && scale > 0 && Number.isFinite(scale) ? scale : 10,
+    // Files from before 0.7.0 don't say which stage their scale was set on.
+    ...(Array.isArray(stage) && stage.length === 2 && stage.every((v) => typeof v === 'number' && v >= 1 && v < 1e5) ? { stage: [stage[0], stage[1]] as [number, number] } : {}),
   }
 }
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { PRESETS, cloneRecipe } from '../illustrate/recipe'
 import { chooseSize, chooseUse, SIZES, sizeOf } from './exportPresets'
 import { DEFAULT_EXPORT, DEFAULT_SHEET, parseProject, SCHEMA, type ExportOptions, type SheetOptions } from './project'
-import { fitLegend, fitView, legendSize, overlayItems, planSheet, setCells, titleCells, type PlanInput } from './sheetLayout'
+import { fitLegend, fitView, legendSize, onStage, overlayItems, planSheet, setCells, stageRatio, titleCells, type PlanInput } from './sheetLayout'
 import { encodeTiff } from './tiff'
 import { sheetMarks } from './marks'
 import { measureText, type Item } from './scene'
@@ -217,6 +217,12 @@ describe('project files with bad values', () => {
   it('has no view (so the app fits the named one) when the turn is not four numbers', () => {
     expect(parseProject(file({ view: { rotation: [1, 0], pan: [0, 0], scale: 5 } })).view).toBeUndefined()
     expect(parseProject(file({})).view).toBeUndefined()
+  })
+
+  it('keeps the stage a view was framed on, and drops one that isn’t a size', () => {
+    const view = (stage: unknown) => parseProject(file({ view: { rotation: [0, 0, 0, 1], pan: [1, 2], scale: 5, stage } })).view!
+    expect(view([1008, 713]).stage).toEqual([1008, 713])
+    for (const bad of [undefined, [0, 713], ['1008', 713], [1008], 'wide']) expect('stage' in view(bad)).toBe(false)
   })
 
   it('makes a saved turn a unit quaternion', () => {
@@ -497,5 +503,36 @@ describe('title block', () => {
         .map((i) => (i.t === 'text' ? i.text : ''))
       for (const whole of ['File', 'DNA', 'View', 'Front', 'Scale', '1 800 000 : 1', 'Drawn', '2026-12-08', 'Molecule Studio', 'After D. S. Goodsell']) expect(texts).toContain(whole)
     }
+  })
+})
+
+describe('one picture on any stage', () => {
+  const big = { width: 1008, height: 713 }
+  const phone = { width: 349, height: 473 }
+  const view = { pan: [4, -3] as [number, number], scale: 6 }
+
+  it('a fixed frame holds the same part of the molecule, whatever the window', () => {
+    for (const o of [{ unit: 'px', width: 1328, height: 531 }, { unit: 'mm', width: 297, height: 210 }] as const) {
+      const at = (stage: typeof big, v: typeof view) => {
+        const i = input({ shape: 'fixed', ...o }, {}, v)
+        const p = planSheet({ ...i, stage })
+        return { pxPerA: v.scale * p.zoom, pan: p.pan }
+      }
+      const a = at(big, view)
+      const k = stageRatio(big, phone, { ...DEFAULT_EXPORT, shape: 'fixed', ...o })
+      const b = at(phone, { ...view, scale: view.scale * k })
+      expect(b.pxPerA / a.pxPerA).toBeCloseTo(1, 2)
+      expect(b.pan[0]).toBeCloseTo(a.pan[0], 6)
+      expect(b.pan[1]).toBeCloseTo(a.pan[1], 6)
+    }
+  })
+
+  it('a crop that was on the stage stays on it', () => {
+    const o = { ...DEFAULT_EXPORT, shape: 'molecule', unit: 'mm', width: 85, dpi: 600 } as const
+    const fit = fitView({ ...input(o), stage: big })
+    const k = stageRatio(big, phone, o)
+    const r = planSheet({ ...input(o, {}, { ...view, ...fit, scale: fit.scale * k }), stage: phone }).rect
+    expect(onStage(r, phone)).toBe(true)
+    expect(onStage(planSheet({ ...input(o, {}, { ...view, ...fit }), stage: phone }).rect, phone)).toBe(false)
   })
 })
