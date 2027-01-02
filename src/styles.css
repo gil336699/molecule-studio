@@ -315,6 +315,8 @@ input.color { width: 44px; height: var(--target); border: var(--rule) solid var(
 @media (max-width: 75rem) {
   :root { --panel: 19.5rem; }
   .tagline { display: none; }
+  /* A third line would make the title strip taller, and the drawing smaller, each time a message comes. */
+  .actions .status { -webkit-line-clamp: 2; }
 }
 @media (max-width: 56rem) {
   body { overflow: auto; }
