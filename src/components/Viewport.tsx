@@ -28,6 +28,8 @@ export interface ViewportHandle {
   keepFramed(): ViewState | null
   /** Moves the view a little, as part of a longer move: a draft now, the full picture once it settles. */
   glide(v: ViewState): void
+  /** Draws the atoms at other places for a moment, or at their own again with null. */
+  stir(places: Float32Array | null): void
   /** Turns to `rotation` and fits the molecule in the frame. */
   fitTo(rotation: [number, number, number, number]): ViewState
   frame(): { width: number; height: number }
@@ -463,6 +465,10 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         const s = sched.current
         clearTimeout(s.idle)
         s.idle = window.setTimeout(() => request('final'), SETTLE_MS)
+      },
+      stir: (places) => {
+        engine.current?.setPlaces(places)
+        request(places ? 'draft' : 'final')
       },
       fitTo,
       frame: () => {

@@ -10,6 +10,7 @@ self.onmessage = async (event: MessageEvent<ParseRequest>) => {
     const structure = parseStructure(text, name)
     const reply: ParseResponse = { id, ok: true, structure, text }
     const transfer = [structure.x, structure.y, structure.z, structure.element, structure.atomName, structure.resName, structure.resSeq, structure.chain, structure.kind, structure.isHet].map((a) => a.buffer)
+    if (structure.blur) transfer.push(structure.blur.buffer)
     ;(self as unknown as Worker).postMessage(reply, transfer)
   } catch (error) {
     const reply: ParseResponse = { id, ok: false, message: error instanceof Error ? error.message : String(error) }

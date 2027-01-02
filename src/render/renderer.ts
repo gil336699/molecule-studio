@@ -266,6 +266,25 @@ export class MoleculeRenderer {
     this.infoTex.needsUpdate = true
   }
 
+  /**
+   * Draws the same spheres at other places, x, y, z of each, or at their own again with null. For a drawing of every
+   * atom (no representation); a new draw list starts at its own places. While a picture is being made it is left out.
+   */
+  setPlaces(places: Float32Array | null) {
+    if (this.busy || !this.list || this.list.rep || !this.mesh) return
+    const g = this.mesh.geometry
+    let at = g.getAttribute('aCenter') as THREE.InstancedBufferAttribute
+    if (at.array === this.list.position) {
+      if (!places) return
+      // The list's own places are kept.
+      at = new THREE.InstancedBufferAttribute(new Float32Array(places.length), 3)
+      at.setUsage(THREE.DynamicDrawUsage)
+      g.setAttribute('aCenter', at)
+    }
+    ;(at.array as Float32Array).set(places ?? this.list.position)
+    at.needsUpdate = true
+  }
+
   setRecipe(r: Recipe) {
     if (this.busy) this.waiting.recipe = r
     else this.recipe = r

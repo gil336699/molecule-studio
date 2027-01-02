@@ -98,6 +98,19 @@ export interface Structure {
   coarse: boolean
   /** Ions a simulation added to its water (named by its force field), which are hidden with the water. */
   solventIons: number
+  /** Set when the file says it is a crystal structure, with the temperature it was measured at if it gives one. */
+  crystal: { kelvin: number | null } | null
+  /** B-factor per atom, Å²: how widely the crystal blurs it. Null unless this is a crystal structure whose atoms differ. */
+  blur: Float32Array | null
+}
+
+/** The methods whose B-factors say how an atom is blurred. In a prediction that column holds a confidence instead. */
+export const isCrystal = (method: string) => /\b(X-RAY|NEUTRON|ELECTRON CRYSTALLOGRAPHY)\b/i.test(method)
+
+/** A temperature in kelvin, from a file's text; null for none, or one no crystal was measured at. */
+export function readKelvin(text: string | undefined): number | null {
+  const t = parseFloat(text ?? '')
+  return t > 1 && t < 400 ? t : null
 }
 
 /** A builder that grows typed arrays while a file is read. */
@@ -114,6 +127,7 @@ export class StructureBuilder {
   insCode = new Uint8Array(this.cap)
   chain = new Uint16Array(this.cap)
   isHet = new Uint8Array(this.cap)
+  blur = new Float32Array(this.cap)
   /** 1 where the file says the atom's molecule is not a polymer (mmCIF entity types), so its name can't make it protein. */
   nonPolymer = new Uint8Array(this.cap)
   readonly elements = new Table()
@@ -121,7 +135,7 @@ export class StructureBuilder {
   readonly resNames = new Table()
   readonly chainIds = new Table()
 
-  add(x: number, y: number, z: number, element: string, atomName: string, resName: string, resSeq: number, chainId: string, het: boolean, insCode = '', nonPolymer = false) {
+  add(x: number, y: number, z: number, element: string, atomName: string, resName: string, resSeq: number, chainId: string, het: boolean, insCode = '', nonPolymer = false, blur = 0) {
     if (this.count === this.cap) this.grow()
     const i = this.count++
     this.x[i] = x
@@ -135,6 +149,7 @@ export class StructureBuilder {
     this.chain[i] = Math.min(65535, this.chainIds.index(chainId))
     this.isHet[i] = het ? 1 : 0
     this.nonPolymer[i] = nonPolymer ? 1 : 0
+    this.blur[i] = blur > 0 && blur < Infinity ? blur : 0
   }
 
   private grow() {
@@ -155,6 +170,7 @@ export class StructureBuilder {
     this.chain = g(this.chain)
     this.isHet = g(this.isHet)
     this.nonPolymer = g(this.nonPolymer)
+    this.blur = g(this.blur)
   }
 
   /**
@@ -304,6 +320,7 @@ export class StructureBuilder {
     /** A membrane the file marks (OPM's dummy atoms), which wins over one found from lipids. */
     membrane?: Membrane | null
     secondary?: SecondaryRange[]
+    crystal?: Structure['crystal']
   }): Structure {
     const n = this.count
     const resNames = this.resNames.values
@@ -388,6 +405,8 @@ export class StructureBuilder {
       secondary: meta.secondary ?? [],
       coarse,
       solventIons,
+      crystal: meta.crystal ?? null,
+      blur: meta.crystal && this.blur.subarray(0, n).some((v) => Math.abs(v - this.blur[0]) > 0.01) ? this.blur.slice(0, n) : null,
     }
   }
 }

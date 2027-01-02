@@ -213,6 +213,18 @@ A highlight without a callout is named in the legend. The callouts follow techni
 - **Face** turns the molecule so the residue's middle faces you, and names the view after the callout ("Facing catalytic Tyr306").
 - **The drawing set** draws no callouts: its legend names every highlighted residue instead. A legend too long for the top-right view moves to a band under the four views, and the Sheet tab says when that leaves the views small.
 
+### Experiment: breathe on it
+
+Molecule › Experiment › **Breathe on it…** lets you warm a crystal structure. Most crystals are measured frozen (1T64, the first sample, at −173 °C), and a drawing holds still. But the file says how widely the crystal blurs each atom. Press **Use my breath** and breathe out at the microphone, or hold **Hold to warm** or Space: the atoms stir about their places, and come to rest again when you stop. Then the bar names the five residues blurred most, and **Highlight** ends it and gives each its callout; ⌘Z takes them back. Esc, Back or **Leave** returns to the drawing as it was. Its code loads only when it is opened.
+
+- **How far is the file's.** An atom's B-factor is 8π² times its mean square displacement along any one direction, so an atom of B 30 Å² strays 0.6 Å each way. At full warmth each atom goes that far, drawn to scale, with nothing exaggerated. The red figure is the root mean square distance of all the atoms drawn from their places: at most 0.75 Å on 1T64.
+- **Which way, and how fast, is made up.** The file doesn't say. Here long waves run through the molecule, so that neighbours move together, and a sway takes one to three seconds, where real atoms move in far less than a billionth of one. It is a picture of the file's numbers, not a simulation, and your breath sets no temperature.
+- **A wide blur isn't always motion.** It can also be disorder that was frozen in, or a part the crystallographers could hardly see. Compare residues within one structure, not between structures.
+- **Only for crystal structures** (X-ray, neutron or electron crystallography) whose atoms have B-factors that differ, up to 250,000 atoms drawn. A prediction keeps its confidence in that column, where a high number means the opposite, and in cryo-EM models the numbers often mean little ([Wlodawer, Li and Dauter 2017](https://doi.org/10.1016/j.str.2017.07.012)).
+- **The microphone** is asked for only when you press its button, and let go when you leave or switch tabs. Only its loudness is used, on your device; nothing is recorded or sent. It can't tell breath from another sound as loud.
+- **With reduced motion** set on your computer, nothing sways: the atoms move out as it warms and back as it cools.
+- **Who came near.** [BLUI](https://doi.org/10.1145/1294211.1294250) (Patel and Abowd 2007) let people blow at a laptop to control it.
+
 ### Experiment: feel it as water
 
 Molecule › Experiment › **Feel it as water…** makes you a probe the size of a water molecule. The pointer pulls the probe over the drawing as if by a thread: it slows uphill, runs down by itself and settles in dips until you pull harder, so your hand can find grooves and pockets in the surface. It starts at a ligand, if one is drawn. The bar under the drawing names what you touch, and a click or tap on the drawing collects those residues (not ligands or ions, which have their own colour and legend row). Click there again to drop them. **Highlight** ends it and gives each collected residue its callout; ⌘Z takes them back. Esc, Back or **Leave** returns to the drawing as it was, and what you collected is there the next time. Nothing changes for a drawing that never uses it, and its code loads only when it is opened.
@@ -263,7 +275,7 @@ Molecule › Experiment › **Feel it as water…** makes you a probe the size o
 | | Colours | Colours from: Roles or File order. Colour by: molecule, chain, one colour or element; the one colour. The colour check and Fix colours (or Use roles); reset colours; Preview as: As drawn, Red–green, Gray |
 | | Biological assembly | The atoms as written, or an assembly the file defines, named as the file names it ("complete icosahedral assembly · 60 copies", "monomeric · chain B") |
 | | Highlights | Pick on the drawing; chain, residue number and Add. Per residue: colour, callout text, Callout, Face, remove. Callouts: Note, Balloon or Label; Mute the rest |
-| | Experiment | Feel it as water: Turn, Highlight, Leave; Take back |
+| | Experiment | Feel it as water: Turn, Highlight, Leave. Breathe on it: Use my breath, Hold to warm, Highlight, Leave. Take back |
 | Look | Style | Technical drawing, Molecule of the Month, Black and white, Flat silhouette, Deep shadows and fog (marked "edited" once changed: click it again, or Reset under the list, to go back to its own settings; the colours and the way of drawing stay) |
 | | Lines | Drawing model: emphasise (every atom, each residue, each chain), line weight, fit lines to the size, outline ×, chain lines ×, folds. Illustrate model: line weight, contour, chain and outline, fit lines to the size |
 | | Shadows | On or off, darkest, reach |
@@ -294,7 +306,7 @@ Molecule › Experiment › **Feel it as water…** makes you a probe the size o
 | ⌘O | Open a file |
 | ⌘S | Save the project |
 | ⌘E | Export |
-| ⌘Z | Take back the residues collected as a water molecule |
+| ⌘Z | Take back the residues highlighted by an experiment |
 | ? | Help |
 
 ## How it works

@@ -10,6 +10,7 @@ import { membraneAxes } from './molecule/membrane'
 import { isPdbId, KIND, type Structure } from './molecule/structure'
 import { DEFAULT_EMPHASIS, highlightFor, highlightLabel, highlightOfAtoms, residueKey, type Emphasis } from './molecule/highlight'
 import { calloutAnchors } from './lib/callouts'
+import { whyStill } from './molecule/stir'
 import { cloneRecipe, PRESETS, type PresetId, type Recipe } from './illustrate/recipe'
 import type { ViewState } from './render/renderer'
 import { countSpheres, describeMolecule, describeSphere, extents, legendRows, redrawView, type MoleculeInfo } from './app/model'
@@ -84,10 +85,11 @@ export default function App() {
   const [pickingResidues, setPickingResidues] = useState(false)
   /** The highlight the residue view faces, by its index. */
   const [faced, setFaced] = useState(0)
-  /** The water probe is out on the drawing: the view to come back to. */
-  const [probe, setProbe] = useState<{ view: ViewState; opener: HTMLElement | null } | null>(null)
-  /** Its code, loaded the first time it is opened. */
+  /** An experiment is out on the drawing (the water probe, or warming it): the view to come back to. */
+  const [probe, setProbe] = useState<{ kind: 'water' | 'breath'; view: ViewState; opener: HTMLElement | null } | null>(null)
+  /** Their code, loaded the first time each is opened. */
   const [Probe, setProbeCode] = useState<typeof import('./components/Probe').default | null>(null)
+  const [Breath, setBreathCode] = useState<typeof import('./components/Breath').default | null>(null)
   /** Residues collected with the probe but not highlighted, by sphere, kept for the next time it is out on the same atoms. */
   const [collected, setCollected] = useState<{ atoms: string; spheres: number[] } | null>(null)
   const [stepBack, setStepBack] = useState<StepBack | null>(null)
@@ -749,12 +751,17 @@ export default function App() {
   const onCollect = useCallback((spheres: number[]) => {
     collectedNow.current = spheres
   }, [])
-  const startProbe = useCallback(async () => {
+  const startProbe = useCallback(async (kind: 'water' | 'breath') => {
     const asked = doc
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    let code
     try {
-      code = (await import('./components/Probe')).default
+      if (kind === 'water') {
+        const code = (await import('./components/Probe')).default
+        setProbeCode(() => code)
+      } else {
+        const code = (await import('./components/Breath')).default
+        setBreathCode(() => code)
+      }
     } catch {
       // A newer version went live since this page was opened, or the connection is gone.
       setStatus({ text: 'The experiment couldn’t be loaded. Save your project, then reload the page to try again.', tone: 'warn' })
@@ -762,10 +769,9 @@ export default function App() {
     }
     // The app stayed usable while the code loaded: another molecule, a dialog or the drawing set may be there now.
     if (!viewport.current || asked !== now.current.doc || !now.current.canFeel) return
-    setProbeCode(() => code)
     setPickingResidues(false)
     setStatus(null)
-    setProbe({ view: viewport.current.getView(), opener })
+    setProbe({ kind, view: viewport.current.getView(), opener })
   }, [doc])
 
   // After Keep, fitted once the drawing is itself again (a cartoon, say) and has its new callouts, so both are in the frame.
@@ -780,14 +786,15 @@ export default function App() {
     return () => clearTimeout(t)
   }, [probe])
 
-  /** Ends the water probe: back to the drawing as it was, or with the residues it touched as highlights. */
+  /** Ends an experiment: back to the drawing as it was, or with the residues it touched as highlights. */
   const endProbe = useCallback(
     (keep: number[]) => {
       const v = viewport.current
       if (!probe || !v || !structure || !list) return
       setProbe(null)
-      const unused = keep.length ? [] : collectedNow.current
-      setCollected(unused.length ? { atoms: geometryKey, spheres: unused } : null)
+      const water = probe.kind === 'water'
+      const unused = keep.length || !water ? [] : collectedNow.current
+      if (water) setCollected(unused.length ? { atoms: geometryKey, spheres: unused } : null)
       // Focus goes back to the button it was opened with. The page stays at the drawing: on a phone the button is far below.
       const opener = probe.opener
       window.setTimeout(() => opener?.focus({ preventScroll: true }))
@@ -814,7 +821,7 @@ export default function App() {
         namedRotation.current = null
         setViewName('free')
       }
-      setStatus({ text: `Highlighted ${count === 1 ? 'the residue' : `the ${count} residues`} you collected. ⌘Z takes ${count === 1 ? 'it' : 'them'} back.`, tone: 'info' })
+      setStatus({ text: `Highlighted ${count === 1 ? 'the residue' : `the ${count} residues`} ${water ? 'you collected' : 'blurred most'}. ⌘Z takes ${count === 1 ? 'it' : 'them'} back.`, tone: 'info' })
     },
     [probe, structure, list, emphasis, viewName, edited, geometryKey],
   )
@@ -1091,7 +1098,8 @@ export default function App() {
               seeAs={seeAs}
               bare={probeOut}
             >
-              {probe && Probe && structure && list && <Probe viewport={viewport} structure={structure} list={list} paused={dialogOpen} start={collected?.atoms === geometryKey ? collected.spheres : NONE} onCollect={onCollect} onEnd={endProbe} />}
+              {probe?.kind === 'breath' && Breath && structure?.blur && list && <Breath viewport={viewport} structure={structure} list={list} blur={structure.blur} paused={dialogOpen} onEnd={endProbe} />}
+              {probe?.kind === 'water' && Probe && structure && list && <Probe viewport={viewport} structure={structure} list={list} paused={dialogOpen} start={collected?.atoms === geometryKey ? collected.spheres : NONE} onCollect={onCollect} onEnd={endProbe} />}
               {!doc && busy && <div className="note mono">{status?.text}</div>}
               {dragging && <div className="drop">Drop a PDB, mmCIF or project file to open it</div>}
             </Viewport>
@@ -1196,12 +1204,20 @@ export default function App() {
                       tip="Become a probe the size of a water molecule and feel the shape by hand: it slows uphill and settles in dips. The residues you collect become highlights."
                       disabled={sheet.layout === 'set' || !list?.count}
                       disabledTip={sheet.layout === 'set' ? 'Choose one view first: the probe needs a single drawing.' : 'Nothing is drawn, so there is nothing to feel.'}
-                      onClick={() => void startProbe()}
+                      onClick={() => void startProbe('water')}
                     >
                       Feel it as water…
                     </Button>
+                    <Button
+                      tip="Warm the crystal with your breath, or by holding a button: its atoms stir as far as its file says they blur, then come to rest. The residues blurred most can become highlights."
+                      disabled={sheet.layout === 'set' || !!whyStill(structure, list)}
+                      disabledTip={sheet.layout === 'set' ? 'Choose one view first: it needs a single drawing.' : whyStill(structure, list)}
+                      onClick={() => void startProbe('breath')}
+                    >
+                      Breathe on it…
+                    </Button>
                     {canStepBack && (
-                      <Button tip="Take away the highlights made with the water molecule, and go back to the view before." keyHint="⌘Z" onClick={takeBack}>
+                      <Button tip="Take away the highlights the experiment made, and go back to the view before." keyHint="⌘Z" onClick={takeBack}>
                         Take back {stepBack.count === 1 ? 'the residue' : `the ${stepBack.count} residues`}
                       </Button>
                     )}

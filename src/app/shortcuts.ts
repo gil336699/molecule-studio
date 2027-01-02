@@ -18,7 +18,7 @@ export const SHORTCUTS: [string, string][] = [
   ['⌘O', 'Open a file'],
   ['⌘S', 'Save the project'],
   ['⌘E', 'Export'],
-  ['⌘Z', 'Take back the residues collected as a water molecule'],
+  ['⌘Z', 'Take back the residues highlighted by an experiment'],
   ['?', 'This help'],
 ]
 

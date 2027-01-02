@@ -2,7 +2,7 @@
 // Uses _atom_site for atoms, _entity and _struct_asym for molecule names, and _pdbx_struct_assembly_gen with
 // _pdbx_struct_oper_list for biological assemblies. Chains are named by their author ids, as in PDB files.
 import { ParseError, parsePdb, tidyName } from './pdb'
-import { AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
+import { isCrystal, readKelvin, AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
 
 /** A table; `cut` when its values stop partway through a row, as in a file cut short. */
 type Loop = { fields: string[]; rows: string[][]; cut?: boolean }
@@ -138,6 +138,7 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
   const cLabelAsym = col('label_asym_id')
   const cEntity = col('label_entity_id')
   const cModel = col('pdbx_PDB_model_num')
+  const cBlur = col('B_iso_or_equiv')
   if (cX < 0 || cY < 0 || cZ < 0) throw new ParseError('This mmCIF file has no atom coordinates (Cartn_x, Cartn_y, Cartn_z).')
 
   const b = new StructureBuilder()
@@ -186,7 +187,7 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     const het = cGroup >= 0 && r[cGroup] === 'HETATM' && !(cEntity >= 0 && polymerEntities.has(r[cEntity]))
     // The file names the molecule's type: a non-polymer entity is a ligand or ion whatever its residue is called.
     const nonPolymer = het && typed && cEntity >= 0 && entityTypes.get(r[cEntity]) !== undefined
-    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, het, ins, nonPolymer)
+    b.add(x, y, z, element, atomName, cRes >= 0 ? r[cRes] : 'UNK', resSeq, chain, het, ins, nonPolymer, cBlur >= 0 ? parseFloat(r[cBlur]) : 0)
   }
   if (b.count === 0) throw new ParseError('This file has no readable atoms.')
   const altNote = alts.note()
@@ -218,6 +219,11 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
   const entryLoop = loops.get('_entry')
   const id = entryLoop ? (entryLoop.rows[0]?.[column(entryLoop, 'id')] ?? '') : ''
 
+  const exptl = loops.get('_exptl')
+  const cMethod = column(exptl, 'method')
+  const diffrn = loops.get('_diffrn')
+  const kelvin = readKelvin(diffrn?.rows[0]?.[column(diffrn, 'ambient_temp')])
+
   return b.finish({
     id: blank(id) ? fallbackId : id,
     title: blank(title) ? '' : title.replace(/\s+/g, ' ').trim(),
@@ -231,6 +237,7 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     notes,
     hetNames: readHetNames(loops),
     secondary: readSecondary(loops, labelToAuth),
+    crystal: cMethod >= 0 && exptl!.rows.some((r) => isCrystal(r[cMethod])) ? { kelvin } : null,
   })
 }
 

@@ -1,7 +1,7 @@
 // Reads the fixed-column PDB format (wwPDB format 3.3). Keeps the first model of an ensemble and the first
 // alternate location of each atom, reads biological assemblies (REMARK 350) and molecule names (COMPND).
 import { membraneFromDummies } from './membrane'
-import { AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
+import { AltFilter, isCrystal, readKelvin, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
 
 export class ParseError extends Error {}
 
@@ -21,6 +21,8 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   // OPM's membrane boundaries: dummy atoms N (inner side) and O (outer side), residue DUM.
   const inner: [number, number, number][] = []
   const outer: [number, number, number][] = []
+  let method = ''
+  let kelvin: number | null = null
 
   // COMPND: MOL_ID: 1; MOLECULE: HEMOGLOBIN (DEOXY) (ALPHA CHAIN); CHAIN: A, C;
   let compnd = ''
@@ -65,7 +67,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
       // The first alternate location of each residue, whatever letter the file uses.
       if (!alts.keep(`${chainId}|${resSeq}|${iCode}`, alt.trim())) continue
       const element = elementOf(line.slice(76, 78), rawName, rec === 'HETATM')
-      b.add(x, y, z, element, atomName, resName, resSeq, chainId, rec === 'HETATM', iCode)
+      b.add(x, y, z, element, atomName, resName, resSeq, chainId, rec === 'HETATM', iCode, false, parseFloat(line.slice(60, 66)))
     } else if (rec === 'MODEL ') {
       modelCount++
       inFirstModel = modelCount === 1
@@ -74,6 +76,10 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     } else if (rec === 'HEADER') {
       // OPM and some programs write XXXX where the PDB id goes.
       id = line.slice(62, 66).trim().replace(/^X{4}$/, '')
+    } else if (rec === 'EXPDTA') {
+      method += ` ${line.slice(10, 79)}`
+    } else if (rec === 'REMARK' && /^\s*TEMPERATURE\s+\(KELVIN\)\s*:/.test(line.slice(10)) && kelvin === null) {
+      kelvin = readKelvin(line.slice(line.indexOf(':') + 1))
     } else if (rec === 'TITLE ') {
       titleParts.push(line.slice(10, 80).trim())
     } else if (rec === 'COMPND') {
@@ -172,6 +178,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     hetNames,
     membrane,
     secondary,
+    crystal: isCrystal(method) ? { kelvin } : null,
   })
 }
 
