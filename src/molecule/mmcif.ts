@@ -3,6 +3,7 @@
 // _pdbx_struct_oper_list for biological assemblies. Chains are named by their author ids, as in PDB files.
 import { ParseError, parsePdb, tidyName } from './pdb'
 import { isCrystal, readKelvin, AltFilter, StructureBuilder, type Assembly, type Entity, type SecondaryRange, type Structure } from './structure'
+import { addTls, type TlsGroup } from './tls'
 
 /** A table; `cut` when its values stop partway through a row, as in a file cut short. */
 type Loop = { fields: string[]; rows: string[][]; cut?: boolean }
@@ -223,6 +224,11 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
   const cMethod = column(exptl, 'method')
   const diffrn = loops.get('_diffrn')
   const kelvin = readKelvin(diffrn?.rows[0]?.[column(diffrn, 'ambient_temp')])
+  const crystal = cMethod >= 0 && exptl!.rows.some((r) => isCrystal(r[cMethod]))
+  // B-factors that leave out the movement of whole molecules get it back, where the file gives it.
+  const refine = loops.get('_refine')
+  const residual = crystal && /residual/i.test(refine?.rows[0]?.[column(refine, 'pdbx_TLS_residual_ADP_flag')] ?? '')
+  const partial = residual && addTls(b, b.chainIds.values, readTls(loops), (i) => !b.isHet[i]) < 0.95
 
   return b.finish({
     id: blank(id) ? fallbackId : id,
@@ -237,7 +243,7 @@ export function parseMmcif(text: string, fallbackId = ''): Structure {
     notes,
     hetNames: readHetNames(loops),
     secondary: readSecondary(loops, labelToAuth),
-    crystal: cMethod >= 0 && exptl!.rows.some((r) => isCrystal(r[cMethod])) ? { kelvin } : null,
+    crystal: crystal ? { kelvin, partial } : null,
   })
 }
 
@@ -275,6 +281,29 @@ function readSecondary(loops: Map<string, Loop>, labelToAuth: Map<string, string
   // A few programs write strands into struct_conf too.
   read(conf, 2, (r) => cType >= 0 && r[cType].startsWith('STRN'))
   read(loops.get('_struct_sheet_range'), 2, () => true)
+  return out
+}
+
+/** The groups of atoms refined as moving together, whose residues are given by the author's chains and numbers. */
+function readTls(loops: Map<string, Loop>): TlsGroup[] {
+  const tls = loops.get('_pdbx_refine_tls')
+  const parts = loops.get('_pdbx_refine_tls_group')
+  if (!tls || !parts) return []
+  const c = (n: string) => column(parts, n)
+  const [of, chain0, seq0, chain1, seq1] = ['refine_tls_id', 'beg_auth_asym_id', 'beg_auth_seq_id', 'end_auth_asym_id', 'end_auth_seq_id'].map(c)
+  const cId = column(tls, 'id')
+  const out: TlsGroup[] = []
+  for (const r of tls.rows) {
+    const at = (name: string) => parseFloat(r[column(tls, name)])
+    // T and L are symmetric, and the file gives their upper halves.
+    const tensor = (k: string, half: boolean) => [1, 2, 3].flatMap((i) => [1, 2, 3].map((j) => at(half && i > j ? `${k}[${j}][${i}]` : `${k}[${i}][${j}]`)))
+    const ranges = parts.rows
+      .filter((p) => p[of] === r[cId] && p[chain0] !== undefined && p[chain0] === p[chain1])
+      .map((p) => ({ chain: p[chain0], start: parseInt(p[seq0], 10), end: parseInt(p[seq1], 10) }))
+      .filter((q) => q.start <= q.end)
+    const g = { origin: ['origin_x', 'origin_y', 'origin_z'].map(at), t: tensor('T', true), l: tensor('L', true), s: tensor('S', false), ranges }
+    if ([...g.origin, ...g.t, ...g.l, ...g.s].every(Number.isFinite)) out.push(g)
+  }
   return out
 }
 

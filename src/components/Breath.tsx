@@ -7,7 +7,7 @@ import { BreathMeter, listen, warm, type Microphone } from '../lib/breath'
 import type { DrawList } from '../molecule/appearance'
 import { residueName } from '../molecule/highlight'
 import { loosest, Stir } from '../molecule/stir'
-import type { Structure } from '../molecule/structure'
+import { KIND, type Structure } from '../molecule/structure'
 import type { ViewportHandle } from './Viewport'
 import { Button } from './controls'
 import './probe.css'
@@ -19,6 +19,8 @@ interface Props {
   blur: Float32Array
   /** A dialog is open over the drawing: its keys are its own. */
   paused: boolean
+  /** They have been seen stirring, and are named: one sphere of each, to show in their highlights' colours. */
+  onShow: (spheres: number[]) => void
   /** Ends it: with one sphere of each residue to highlight, or with none. */
   onEnd: (keep: number[]) => void
 }
@@ -30,32 +32,36 @@ const CLOSE = 6
 /** This warm, it has been seen stirring, and the loosest are named. */
 const SEEN = 0.5
 
-export default function Breath({ viewport, structure, list, blur, paused, onEnd }: Props) {
+export default function Breath({ viewport, structure, list: first, blur, paused, onShow, onEnd }: Props) {
+  // The list comes again recoloured once the residues are shown. Its atoms and places stay, and those are all it is for.
+  const [list] = useState(first)
   const root = useRef<HTMLDivElement>(null)
   const gauge = useRef<HTMLDivElement>(null)
   const value = useRef<HTMLSpanElement>(null)
   const holding = useRef(false)
+  /** A tap, or a press by a keyboard or a screen reader, warms it for a moment: until when, ms. */
+  const pulse = useRef(0)
+  const pressed = useRef(0)
   const mic = useRef<Microphone | null>(null)
   const gone = useRef(false)
   const wake = useRef(() => {})
-  const act = useRef({ leave: () => {}, paused })
+  const act = useRef({ leave: () => {}, show: () => {}, paused })
   const [ear, setEar] = useState<'off' | 'asking' | 'on' | 'refused'>('off')
   const [seen, setSeen] = useState(false)
 
   const loose = useMemo(() => loosest(structure, list, blur, NAMED), [structure, list, blur])
-  const names = useMemo(
-    () =>
-      loose.map((sphere) => {
+  const names = useMemo(() => {
+    const several = new Set(Array.from(list.atom, (i) => (structure.kind[i] <= KIND.nucleic ? structure.chain[i] : -1)).filter((c) => c >= 0)).size > 1
+    return loose.map((sphere) => {
         const i = list.atom[sphere]
         const ins = structure.insCode[i] ? String.fromCharCode(structure.insCode[i]) : ''
         const chain = structure.chains[structure.chain[i]].id.trim()
-        return `${residueName(structure.resNames[structure.resName[i]], structure.resSeq[i], ins)}${chain ? ` ${chain}` : ''}`
-      }),
-    [loose, list, structure],
-  )
+        return `${residueName(structure.resNames[structure.resName[i]], structure.resSeq[i], ins)}${several && chain ? `\u00a0${chain}` : ''}`
+      })
+  }, [loose, list, structure])
 
   useEffect(() => {
-    act.current = { leave: () => onEnd([]), paused }
+    act.current = { leave: () => onEnd([]), show: () => onShow(loose), paused }
   })
 
   const hush = useCallback(() => {
@@ -91,7 +97,8 @@ export default function Breath({ viewport, structure, list, blur, paused, onEnd 
     if (stage) {
       const view = vp.getView()
       const w = stage.clientWidth
-      const free = stage.clientHeight - (root.current?.querySelector('.probe-bar')?.clientHeight ?? 0)
+      // With room for another line, when the names come.
+      const free = stage.clientHeight - 20 - (root.current?.querySelector('.probe-bar')?.clientHeight ?? 0)
       const box = drawnBox(list, view.rotation)
       const top = stage.clientHeight / 2 - (box.maxY - view.pan[1]) * view.scale
       const foot = stage.clientHeight / 2 - (box.minY - view.pan[1]) * view.scale
@@ -116,6 +123,7 @@ export default function Breath({ viewport, structure, list, blur, paused, onEnd 
     let last = 0
     let raf = 0
     let frames = 0
+    let shown = false
 
     const frame = (now: number) => {
       const dt = Math.min(0.1, last ? (now - last) / 1000 : 0.016)
@@ -124,7 +132,7 @@ export default function Breath({ viewport, structure, list, blur, paused, onEnd 
         heard = mic.current
         meter = new BreathMeter()
       }
-      const breath = act.current.paused ? 0 : Math.max(holding.current ? 1 : 0, heard ? meter.read(heard.level(), dt) : 0)
+      const breath = act.current.paused ? 0 : Math.max(holding.current || now < pulse.current ? 1 : 0, heard ? meter.read(heard.level(), dt) : 0)
       const was = warmth
       warmth = warm(warmth, breath, dt)
       if (!calm.matches) t += dt
@@ -132,7 +140,11 @@ export default function Breath({ viewport, structure, list, blur, paused, onEnd 
       else if (was > 0) vp.stir(null)
       if (gauge.current) gauge.current.style.transform = `scaleX(${warmth.toFixed(3)})`
       if (frames++ % 6 === 0 || !warmth) if (value.current) value.current.textContent = `${(stir.reach * warmth).toFixed(2)} Å`
-      if (warmth > SEEN) setSeen(true)
+      if (warmth > SEEN && !shown) {
+        shown = true
+        setSeen(true)
+        act.current.show()
+      }
       // Asleep at rest, unless it listens.
       raf = warmth > 0 || breath > 0 || heard ? requestAnimationFrame(frame) : 0
       if (!raf) last = 0
@@ -189,34 +201,36 @@ export default function Breath({ viewport, structure, list, blur, paused, onEnd 
     }
   }, [viewport, list, blur, loose, hush])
 
-  const kelvin = structure.crystal?.kelvin
-  const cold = kelvin ? `measured at ${Math.round(kelvin - 273.15).toString().replace('-', '−')} °C` : 'drawn still'
-  const how = ear === 'on' ? 'Breathe out at the microphone, slowly.' : ear === 'refused' ? 'The microphone isn’t available, so hold the button, or Space, instead.' : 'Warm it with your breath, or hold the button.'
+  const { kelvin = null, partial = false } = structure.crystal ?? {}
+  const cold = kelvin ? `was measured at ${Math.round(kelvin - 273.15).toString().replace('-', '−')} °C, and its file` : 'is drawn still, but its file'
+  const how = ear === 'on' ? 'Breathe out at the microphone, slowly.' : ear === 'refused' ? 'The microphone isn’t available, so hold the button, or Space, instead.' : 'Use your breath, or hold the button.'
   return (
     <div className="probe" ref={root}>
-      <div className="probe-bar" role="group" aria-label="Warm the crystal">
+      <div className="probe-bar" role="group" aria-label="Breathe on the crystal">
         <div className="gauge" ref={gauge} aria-hidden="true" />
         <div className="probe-says">
           <p>
             {seen ? (
               <>
-                <span className="muted">Blurred most in this crystal</span> <b>{names.join(', ')}</b>
+                <span className="muted">Most blurred residues drawn:</span> <b>{names.join(', ')}</b>
               </>
             ) : (
               <>
-                This crystal was {cold}. {how}
+                This crystal {cold} says how widely each atom is blurred. {how}
               </>
             )}
           </p>
           <p className="muted">
-            {seen ? `${how} ` : ''}Its atoms now stir{' '}
+            Atoms stir{' '}
             <span className="reach" ref={value}>
               0.00 Å
             </span>
-            ; when warm, as far as the file says they blur.
+            . {seen ? 'Blur can be motion or disorder.' : 'At most, as far as the file’s blur. Your breath sets no temperature.'}
+            {partial && ' This file leaves out part of the blur (whole molecules moving), so the real one is wider.'}
+            {seen && ear === 'refused' && ` ${how}`}
           </p>
           <p className="visually-hidden" aria-live="polite">
-            {seen ? `Blurred most in this crystal: ${names.join(', ')}.` : ear === 'on' ? 'Listening.' : ear === 'refused' ? how : ''}
+            {seen ? `Most blurred residues drawn: ${names.join(', ')}.` : ear === 'on' ? 'Listening.' : ear === 'refused' ? how : ''}
           </p>
         </div>
         <div className="inline">
@@ -238,6 +252,12 @@ export default function Breath({ viewport, structure, list, blur, paused, onEnd 
             onPointerDown={(e) => {
               if (e.button) return
               holding.current = true
+              pressed.current = performance.now()
+              wake.current()
+            }}
+            onClick={(e) => {
+              if (e.detail && performance.now() - pressed.current > 300) return
+              pulse.current = performance.now() + 900
               wake.current()
             }}
             onContextMenu={(e) => e.preventDefault()}

@@ -98,14 +98,17 @@ export interface Structure {
   coarse: boolean
   /** Ions a simulation added to its water (named by its force field), which are hidden with the water. */
   solventIons: number
-  /** Set when the file says it is a crystal structure, with the temperature it was measured at if it gives one. */
-  crystal: { kelvin: number | null } | null
+  /**
+   * Set when the file says it is a crystal structure, with the temperature it was measured at if it gives one.
+   * `partial`: its B-factors leave out the movement of whole molecules (TLS), and it couldn't be added back.
+   */
+  crystal: { kelvin: number | null; partial: boolean } | null
   /** B-factor per atom, Å²: how widely the crystal blurs it. Null unless this is a crystal structure whose atoms differ. */
   blur: Float32Array | null
 }
 
 /** The methods whose B-factors say how an atom is blurred. In a prediction that column holds a confidence instead. */
-export const isCrystal = (method: string) => /\b(X-RAY|NEUTRON|ELECTRON CRYSTALLOGRAPHY)\b/i.test(method)
+export const isCrystal = (method: string) => /\b(X-RAY DIFFRACTION|NEUTRON DIFFRACTION|POWDER DIFFRACTION|ELECTRON CRYSTALLOGRAPHY)\b/i.test(method)
 
 /** A temperature in kelvin, from a file's text; null for none, or one no crystal was measured at. */
 export function readKelvin(text: string | undefined): number | null {

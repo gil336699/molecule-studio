@@ -23,6 +23,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
   const outer: [number, number, number][] = []
   let method = ''
   let kelvin: number | null = null
+  let partial = false
 
   // COMPND: MOL_ID: 1; MOLECULE: HEMOGLOBIN (DEOXY) (ALPHA CHAIN); CHAIN: A, C;
   let compnd = ''
@@ -80,6 +81,8 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
       method += ` ${line.slice(10, 79)}`
     } else if (rec === 'REMARK' && /^\s*TEMPERATURE\s+\(KELVIN\)\s*:/.test(line.slice(10)) && kelvin === null) {
       kelvin = readKelvin(line.slice(line.indexOf(':') + 1))
+    } else if (rec === 'REMARK' && /^\s*B VALUE TYPE\s*:.*RESIDUAL/.test(line.slice(10))) {
+      partial = true
     } else if (rec === 'TITLE ') {
       titleParts.push(line.slice(10, 80).trim())
     } else if (rec === 'COMPND') {
@@ -178,7 +181,7 @@ export function parsePdb(text: string, fallbackId = ''): Structure {
     hetNames,
     membrane,
     secondary,
-    crystal: isCrystal(method) ? { kelvin } : null,
+    crystal: isCrystal(method) ? { kelvin, partial } : null,
   })
 }
 

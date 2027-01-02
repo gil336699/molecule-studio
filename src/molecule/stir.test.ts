@@ -6,6 +6,7 @@ import { BreathMeter, warm } from '../lib/breath'
 import { buildDrawList, DEFAULT_APPEARANCE } from './appearance'
 import { parseStructure } from './mmcif'
 import { parsePdb } from './pdb'
+import { tlsB, type TlsGroup } from './tls'
 import { loosest, Stir, strayOf, whyStill } from './stir'
 
 const cif = gunzipSync(readFileSync('public/samples/1T64.cif.gz')).toString()
@@ -18,12 +19,12 @@ const XRAY = 'EXPDTA    X-RAY DIFFRACTION'
 
 describe('the blur a file gives', () => {
   it('is read from a crystal structure, with its temperature', () => {
-    expect(hdac.crystal).toEqual({ kelvin: 100 })
+    expect(hdac.crystal).toEqual({ kelvin: 100, partial: false })
     expect(hdac.blur).toHaveLength(hdac.atomCount)
-    const first = /^ATOM .*$/m.exec(cif)![0].split(/\s+/)
-    expect(hdac.blur![0]).toBeCloseTo(+first[14], 3)
+    const hb = gunzipSync(readFileSync('public/samples/4HHB.cif.gz')).toString()
+    expect(parseStructure(hb, '4HHB.cif').blur![0]).toBeCloseTo(+/^ATOM .*$/m.exec(hb)![0].split(/\s+/)[14], 3)
     const s = parsePdb(pdb(`${XRAY}\nREMARK 200  TEMPERATURE           (KELVIN) : 293`, ['20.00', '35.50', 'junk']), 'x')
-    expect(s.crystal).toEqual({ kelvin: 293 })
+    expect(s.crystal).toEqual({ kelvin: 293, partial: false })
     expect([...s.blur!]).toEqual([20, 35.5, 0])
   })
 
@@ -35,6 +36,39 @@ describe('the blur a file gives', () => {
     expect(same.blur).toBeNull()
     expect(whyStill(same, buildDrawList(same, DEFAULT_APPEARANCE))).toMatch(/same blur/)
     expect(whyStill(hdac, list)).toBe('')
+  })
+})
+
+describe('the movement of whole molecules (TLS)', () => {
+  const g: TlsGroup = { origin: [10, 0, 0], t: [0.1, 0, 0, 0, 0.2, 0, 0, 0, 0.3], l: [0, 0, 0, 0, 0, 0, 0, 0, 4], s: [0, 0, 0, 0, 0, 0, 0.5, 0, 0], ranges: [] }
+  const B = (u: number) => (8 * Math.PI ** 2 * u) / 3
+
+  it('is the shift alone at the origin, and a turn adds its angle times the distance from the axis', () => {
+    expect(tlsB(g, 10, 0, 0)).toBeCloseTo(B(0.6), 6)
+    // 2 degrees about z, root mean square, at 20 Å along x: 20 × 0.0349 Å.
+    expect(tlsB(g, 30, 0, 7)).toBeCloseTo(B(0.6 + (20 * 2 * (Math.PI / 180)) ** 2), 6)
+  })
+
+  it('has the screw’s sign right: a turn about z that comes with a shift along x takes from the side where they oppose', () => {
+    // A turn by a about z moves a point at y by −a y along x.
+    const at = (y: number) => tlsB(g, 10, y, 0) - B((Math.abs(y) * 2 * (Math.PI / 180)) ** 2)
+    expect(at(5)).toBeCloseTo(B(0.6 - (2 * 5 * 0.5 * Math.PI) / 180), 6)
+    expect(at(-5)).toBeCloseTo(B(0.6 + (2 * 5 * 0.5 * Math.PI) / 180), 6)
+  })
+
+  it('is added back to 1T64, whose file leaves it out', () => {
+    const mean = (s: typeof hdac) => {
+      const b = [...s.blur!].filter((_, i) => s.kind[i] === 0)
+      return b.reduce((x, y) => x + y, 0) / b.length
+    }
+    expect(mean(hdac)).toBeCloseTo(34.7, 0)
+    const unmarked = parseStructure(cif.replace("'LIKELY RESIDUAL'", '?'), 'x.cif')
+    expect(mean(unmarked)).toBeCloseTo(15, 0)
+    // Marked, but without the residues of its groups: it can't be added, and that is said.
+    const lost = parseStructure(cif.replaceAll('_pdbx_refine_tls_group.', '_other.'), 'x.cif')
+    expect(lost.crystal!.partial).toBe(true)
+    expect(mean(lost)).toBeCloseTo(15, 0)
+    expect(parsePdb(pdb(`${XRAY}\nREMARK   3   B VALUE TYPE : LIKELY RESIDUAL`, ['20.00', '35.50']), 'x').crystal!.partial).toBe(true)
   })
 })
 
@@ -105,6 +139,12 @@ describe('breath', () => {
       return v
     }
     expect(hear(-62, 2)).toBe(0)
+    // One that fades in from silence isn't a breath.
+    const late = new BreathMeter()
+    for (const db of [-90, -85, -80, -74, -66, -55]) late.read(db, 0.02)
+    let most = 0
+    for (let t = 0; t < 5; t += 0.02) most = Math.max(most, late.read(-50, 0.02))
+    expect(most).toBe(0)
     expect(hear(-56, 1)).toBe(0)
     expect(hear(-28, 3)).toBeGreaterThan(0.8)
     expect(hear(-62, 1)).toBe(0)

@@ -86,7 +86,7 @@ export default function App() {
   /** The highlight the residue view faces, by its index. */
   const [faced, setFaced] = useState(0)
   /** An experiment is out on the drawing (the water probe, or warming it): the view to come back to. */
-  const [probe, setProbe] = useState<{ kind: 'water' | 'breath'; view: ViewState; opener: HTMLElement | null } | null>(null)
+  const [probe, setProbe] = useState<{ kind: 'water' | 'breath'; view: ViewState; opener: HTMLElement | null; preview?: Emphasis } | null>(null)
   /** Their code, loaded the first time each is opened. */
   const [Probe, setProbeCode] = useState<typeof import('./components/Probe').default | null>(null)
   const [Breath, setBreathCode] = useState<typeof import('./components/Breath').default | null>(null)
@@ -154,7 +154,9 @@ export default function App() {
   const geometryKey = doc
     ? [doc.serial, appearance.showWater, appearance.showHydrogen, appearance.showLigands, appearance.showIons, appearance.showLipids, appearance.cutaway, appearance.hiddenChains.join(','), appearance.assembly, appearance.radiusScale].join('|')
     : ''
-  const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, emphasis) : null), [doc, appearance, emphasis])
+  // An experiment shows the residues it names in the colours their highlights would have.
+  const drawnEmphasis = probe?.preview ?? emphasis
+  const list = useMemo(() => (doc ? buildDrawList(doc.structure, appearance, undefined, drawnEmphasis) : null), [doc, appearance, drawnEmphasis])
   // Cartoons, tubes, bonds and surfaces are built in a worker, since a surface of a large assembly takes seconds.
   // The drawing shows spacefill until the build for this molecule, these atoms and this representation is in.
   const repKind = appearance.representation
@@ -699,6 +701,7 @@ export default function App() {
       const savedAs = await save(
         async () => {
           // The view and stage as they are now, not as last reported: the export is what the stage shows.
+          const stage = viewport.current!.frame()
           const live = viewport.current!.getView()
           const out = await exportSheet({
             renderer: r,
@@ -707,7 +710,7 @@ export default function App() {
             recipe,
             view: live,
             callouts: calloutsFor(live.rotation),
-            stage: viewport.current!.frame(),
+            stage,
             sheet,
             options: o,
             legend,
@@ -786,6 +789,23 @@ export default function App() {
     return () => clearTimeout(t)
   }, [probe])
 
+  /** The highlights with these residues added, given by a sphere of each. `named`: their chain too, where there are several. */
+  const withResidues = useCallback(
+    (spheres: number[], named: boolean) => {
+      let next = emphasis
+      if (!structure || !list || !info) return next
+      const several = named && info.chains.filter((c) => c.polymer > 0).length > 1
+      for (const sphere of spheres) {
+        const h = highlightFor(structure, list.atom[sphere], next.highlights, [list.colours.chain[structure.chain[list.atom[sphere]]], list.colours.ligand])
+        if (several && h.chain.trim()) h.label = `${highlightLabel(structure, h)} ${h.chain.trim()}`
+        if (!next.highlights.some((x) => residueKey(x.chain, x.resSeq, x.insCode) === residueKey(h.chain, h.resSeq, h.insCode))) next = { ...next, highlights: [...next.highlights, h] }
+      }
+      return next
+    },
+    [emphasis, structure, list, info],
+  )
+  const onShow = useCallback((spheres: number[]) => setProbe((p) => (p && !p.preview ? { ...p, preview: withResidues(spheres, true) } : p)), [withResidues])
+
   /** Ends an experiment: back to the drawing as it was, or with the residues it touched as highlights. */
   const endProbe = useCallback(
     (keep: number[]) => {
@@ -798,11 +818,7 @@ export default function App() {
       // Focus goes back to the button it was opened with. The page stays at the drawing: on a phone the button is far below.
       const opener = probe.opener
       window.setTimeout(() => opener?.focus({ preventScroll: true }))
-      let next = emphasis
-      for (const sphere of keep) {
-        const h = highlightFor(structure, list.atom[sphere], next.highlights, [list.colours.chain[structure.chain[list.atom[sphere]]], list.colours.ligand])
-        if (!next.highlights.some((x) => residueKey(x.chain, x.resSeq, x.insCode) === residueKey(h.chain, h.resSeq, h.insCode))) next = { ...next, highlights: [...next.highlights, h] }
-      }
+      const next = withResidues(keep, !water)
       const count = next.highlights.length - emphasis.highlights.length
       if (!count) {
         v.setView(probe.view)
@@ -821,9 +837,9 @@ export default function App() {
         namedRotation.current = null
         setViewName('free')
       }
-      setStatus({ text: `Highlighted ${count === 1 ? 'the residue' : `the ${count} residues`} ${water ? 'you collected' : 'blurred most'}. ⌘Z takes ${count === 1 ? 'it' : 'them'} back.`, tone: 'info' })
+      setStatus({ text: `Highlighted ${count === 1 ? 'the residue' : `the ${count} residues`} ${water ? 'you collected' : 'blurred most'}. ${window.matchMedia('(pointer: coarse)').matches ? 'Take back, under Experiment, undoes it.' : `⌘Z takes ${count === 1 ? 'it' : 'them'} back.`}`, tone: 'info' })
     },
-    [probe, structure, list, emphasis, viewName, edited, geometryKey],
+    [probe, structure, list, emphasis, viewName, edited, geometryKey, withResidues],
   )
   const canStepBack = stepBack !== null && stepBack.kept === emphasis && stepBack.atoms === geometryKey && !probe
   const takeBack = useCallback(() => {
@@ -1098,7 +1114,7 @@ export default function App() {
               seeAs={seeAs}
               bare={probeOut}
             >
-              {probe?.kind === 'breath' && Breath && structure?.blur && list && <Breath viewport={viewport} structure={structure} list={list} blur={structure.blur} paused={dialogOpen} onEnd={endProbe} />}
+              {probe?.kind === 'breath' && Breath && structure?.blur && list && <Breath viewport={viewport} structure={structure} list={list} blur={structure.blur} paused={dialogOpen} onShow={onShow} onEnd={endProbe} />}
               {probe?.kind === 'water' && Probe && structure && list && <Probe viewport={viewport} structure={structure} list={list} paused={dialogOpen} start={collected?.atoms === geometryKey ? collected.spheres : NONE} onCollect={onCollect} onEnd={endProbe} />}
               {!doc && busy && <div className="note mono">{status?.text}</div>}
               {dragging && <div className="drop">Drop a PDB, mmCIF or project file to open it</div>}
@@ -1209,7 +1225,7 @@ export default function App() {
                       Feel it as water…
                     </Button>
                     <Button
-                      tip="Warm the crystal with your breath, or by holding a button: its atoms stir as far as its file says they blur, then come to rest. The residues blurred most can become highlights."
+                      tip="Breathe at the microphone, or hold a button, and the atoms of a crystal structure stir, at most as far as its file says they are blurred. The residues blurred most can become highlights."
                       disabled={sheet.layout === 'set' || !!whyStill(structure, list)}
                       disabledTip={sheet.layout === 'set' ? 'Choose one view first: it needs a single drawing.' : whyStill(structure, list)}
                       onClick={() => void startProbe('breath')}

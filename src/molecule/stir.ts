@@ -96,10 +96,11 @@ export function loosest(s: Structure, list: DrawList, blur: Float32Array, n: num
 
 /** Why a molecule can't be stirred, or '' if it can. */
 export function whyStill(s: Structure, list: DrawList | null): string {
-  if (!list?.count) return 'Nothing is drawn, so there is nothing to warm.'
-  if (!s.crystal) return 'This needs a crystal structure: its file says how widely each atom is blurred. This file is from another method, or doesn’t say.'
-  if (!s.blur) return 'This crystal structure’s file gives every atom the same blur (its B-factor), so it can’t say what is loose.'
+  if (!list?.count) return 'Nothing is drawn, so there is nothing to stir.'
+  if (!s.crystal) return 'This needs a crystal structure, whose file says how widely each atom is blurred. This file is from another method, or doesn’t say.'
+  if (!s.blur) return 'This crystal structure’s file gives every atom the same blur (its B-factor), so it can’t say which parts are blurred most.'
   if (list.count > MOST_SPHERES) return `This draws more than ${MOST_SPHERES.toLocaleString('en-US')} atoms, too many to move at once. Show fewer chains, or one copy.`
+  if (!list.atom.some((i) => s.kind[i] <= KIND.nucleic)) return 'No protein or nucleic acid is drawn. Show one to see which parts are blurred most.'
   return ''
 }
 /** More than this and a picture takes too long to follow a breath. */

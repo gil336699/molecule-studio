@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0 2027-01-01
+
+New, as an experiment:
+
+- **Breathe on it** (Molecule › Experiment, at the end of the tab). A crystal is drawn still, but its file says how widely each atom is blurred. Breathe out at the microphone, or hold a button, and the atoms stir that far, to scale, then come to rest. The five residues blurred most are named and coloured, and Highlight gives them callouts. ⌘Z takes them back. Your browser asks before the microphone is used; only its loudness is read, on your device. For crystal structures only, and it says why for other files.
+
+Fixed:
+
+- **The export stays the same when the window changes.** Before, a slide, an abstract or a drawing sheet kept the molecule's size on screen while its frame changed with the window, so a smaller window exported the molecule about 70 % larger and cut off, and a project opened on a phone over three times too large. Now the frame holds the same picture in any window, on a turned phone, and on any screen where the project is opened. Projects saved from now on remember the size they were framed at; older ones open as before, and a cropped one that would run off the stage is fitted.
+- **The frame stays on the stage.** A cropped frame ran off it in a smaller window, and when lipids or water were shown again.
+- **Long messages can be read whole.** Messages over two lines were cut, such as what the app found in a membrane file. They now get more lines where there is room, show the rest when you point at them, and stay longer.
+- **Reset colours** also resets the colours of ligands, ions and lipids. Before, a ligand's or ion's colour chosen in File order couldn't be reset.
+- **Names keep their capitals:** GroEL, GroES, ATPase, GTPase, NADH, NADPH, tRNA and other RNAs. Files that write names all in capitals gave "Groel" and "atpase".
+- A chain without an ID is shown as "–" in the Parts list and the legend, where it was blank.
+
 ## 0.6.0 2026-12-30
 
 New, as an experiment:
