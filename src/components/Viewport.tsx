@@ -24,8 +24,8 @@ export interface ViewportHandle {
   getView(): ViewState
   /** Shows a view; one set on another stage is scaled to show the same picture on this one. */
   setView(v: ViewState): void
-  /** After a change of what is drawn: fits it again if its frame was on the stage and no longer is. Null if it stays. */
-  keepFramed(): ViewState | null
+  /** After a change of what is drawn: fits it again if its frame was on the stage and no longer is. */
+  keepFramed(): void
   /** Moves the view a little, as part of a longer move: a draft now, the full picture once it settles. */
   glide(v: ViewState): void
   /** Draws the atoms at other places for a moment, or at their own again with null. */
@@ -44,6 +44,8 @@ interface Props {
   list: DrawList | null
   /** Changes when the spheres change; when only colours change, the same key recolours in place. */
   geometryKey: string
+  /** A cartoon or surface is being built, and the atoms, which take more room, stand in for it. */
+  building: boolean
   recipe: Recipe
   axes: number[][] | null
   sheet: SheetOptions
@@ -72,7 +74,7 @@ const TURN_PER_PX = 0.008
 const SETTLE_MS = 180
 
 export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(props, ref) {
-  const { list, geometryKey, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children, bare, seeAs = 'drawn' } = props
+  const { list, geometryKey, building, recipe, axes, sheet, options, legend, title, describe, callouts, picking, onPick, onViewChange, onOpenView, onEngineError, children, bare, seeAs = 'drawn' } = props
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const setCanvas = useRef<HTMLCanvasElement>(null)
@@ -84,6 +86,8 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   /** The frame, as last drawn, was on the stage; and it was so just before the spheres changed. */
   const drawnFramed = useRef(false)
   const wasFramed = useRef(false)
+  /** Asked once the drawing is built: whether a frame that is off the stage should be fitted on it. */
+  const offStage = useRef<(() => boolean) | null>(null)
   const sched = useRef({ raf: 0, timer: 0, idle: 0, pending: null as Quality | null })
   const lastKey = useRef('')
   const listRef = useRef<DrawList | null>(null)
@@ -97,10 +101,10 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   /** Pointers down on the drawing: one turns (or moves with Shift or the right button), two move and pinch. */
   const pointers = useRef(new Map<number, { x: number; y: number }>())
   const layout = sheet.layout
-  const latest = useRef({ sheet, options, legend, title, recipe, callouts, picking, onPick })
+  const latest = useRef({ sheet, options, legend, title, recipe, callouts, picking, onPick, building })
   const changed = useRef(onViewChange)
   useLayoutEffect(() => {
-    latest.current = { sheet, options, legend, title, recipe, callouts, picking, onPick }
+    latest.current = { sheet, options, legend, title, recipe, callouts, picking, onPick, building }
     changed.current = onViewChange
   })
 
@@ -152,7 +156,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
     const { sheet: s, options: o, title: info } = latest.current
     const { box, plan, callouts: c, planes } = planFor(view.current)
     drawnFramed.current = onStage(plan.rect, size.current)
-    if (held.current?.framed === null) held.current.framed = drawnFramed.current
+    if (held.current?.framed === null && !latest.current.building) held.current.framed = drawnFramed.current
     if (s.layout === 'set') return setOverlay({ plan, items: [] })
     const scale = view.current.scale
     const items = overlayItems({
@@ -212,6 +216,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
   /** A step of a drag, pinch or key: a draft now, the full picture once it settles. */
   const interact = useCallback(() => {
     hold()
+    offStage.current = null
     setMoving(true)
     setHover(null)
     request('draft')
@@ -394,11 +399,27 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       measure()
       view.current = fittedView(rotation)
       hold(true)
+      offStage.current = null
       request('final')
       return copyView(view.current)
     },
     [measure, request, fittedView, hold],
   )
+
+  /** Fits the drawing if its frame is off the stage and `should` says so: now, or once what is being built is drawn. */
+  const settleFrame = useCallback(
+    (should: () => boolean) => {
+      if (latest.current.building) offStage.current = should
+      else if (!framed() && should()) changed.current(fitTo(view.current.rotation), true)
+    },
+    [framed, fitTo],
+  )
+  useEffect(() => {
+    const should = offStage.current
+    if (building || !should) return
+    offStage.current = null
+    settleFrame(should)
+  }, [building, list, settleFrame])
 
   // A new shape of frame (a crop, or a fixed shape of another aspect) refits the molecule in it.
   const shapeKey = `${options.shape}:${options.shape === 'fixed' ? (options.width / options.height).toFixed(4) : ''}:${layout}`
@@ -449,19 +470,19 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
         measure()
         const from = v.stage && { width: v.stage[0], height: v.stage[1] }
         view.current = { ...copyView(v), scale: clampScale(v.scale * (from ? stageRatio(from, size.current, latest.current.options) : 1)) }
-        // A crop that was on its own stage, or that doesn't say (a project from before 0.7.0), is fitted if it runs off this one.
-        if (!framed() && (!from || onStage(planFor(v, from).plan.rect, from))) view.current = fittedView(view.current.rotation)
         hold()
         // A drag or a step still settling belonged to the view before this one.
         clearTimeout(sched.current.idle)
         pointers.current.clear()
         setMoving(false)
         request('final')
+        // A crop that was on its own stage, or that doesn't say (a project from before 0.7.0), is fitted if it runs off this one.
+        settleFrame(() => !from || onStage(planFor(v, from).plan.rect, from))
       },
       keepFramed: () => {
-        const lost = wasFramed.current && !framed()
+        const was = wasFramed.current
         wasFramed.current = false
-        return lost ? fitTo(view.current.rotation) : null
+        if (was) settleFrame(() => true)
       },
       glide: (v) => {
         view.current = { ...copyView(v), scale: clampScale(v.scale) }
@@ -489,7 +510,7 @@ export const Viewport = forwardRef<ViewportHandle, Props>(function Viewport(prop
       },
       nudge,
     }),
-    [fitTo, fittedView, framed, hold, measure, nudge, planFor, request],
+    [fitTo, hold, measure, nudge, planFor, request, settleFrame],
   )
 
   const dragMode = useRef<'turn' | 'move'>('turn')

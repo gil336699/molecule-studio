@@ -366,8 +366,7 @@ export default function App() {
         setView(v)
       }
       // More shown (lipids, water): a frame that was on the stage stays on it.
-      const again = prev.atoms !== next.atoms ? viewport.current.keepFramed() : null
-      if (again) setView(again)
+      if (prev.atoms !== next.atoms) viewport.current.keepFramed()
     }
   }, [list, doc, rotationFor, appearance.assembly, geometryKey])
 
@@ -1098,6 +1097,7 @@ export default function App() {
               ref={viewport}
               list={viewList}
               geometryKey={viewKey}
+              building={repBuilding}
               recipe={recipe}
               axes={axes}
               sheet={sheet}
