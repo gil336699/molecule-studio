@@ -70,7 +70,7 @@ export default function App() {
   const openings = useRef(new Openings())
   /** The molecule, the unsaved mark and whether the water probe may come out, as they are now, for work that waited on a download. */
   const now = useRef<{ doc: Doc | null; dirty: boolean; canFeel: boolean }>({ doc: null, dirty: false, canFeel: false })
-  const lastList = useRef<{ serial: number; center: [number, number, number]; assembly: string } | null>(null)
+  const lastList = useRef<{ serial: number; center: [number, number, number]; assembly: string; atoms: string } | null>(null)
 
   const [doc, setDoc] = useState<Doc | null>(null)
   const [appearance, setAppearance] = useState<Appearance>(() => structuredClone(DEFAULT_APPEARANCE))
@@ -331,7 +331,7 @@ export default function App() {
   useEffect(() => {
     if (!list || !doc || !viewport.current) return
     const prev = lastList.current
-    const next = { serial: doc.serial, center: list.center, assembly: appearance.assembly }
+    const next = { serial: doc.serial, center: list.center, assembly: appearance.assembly, atoms: geometryKey }
     lastList.current = next
     const p = pending.current
     if (p) {
@@ -366,10 +366,10 @@ export default function App() {
         setView(v)
       }
       // More shown (lipids, water): a frame that was on the stage stays on it.
-      const again = viewport.current.keepFramed()
+      const again = prev.atoms !== next.atoms ? viewport.current.keepFramed() : null
       if (again) setView(again)
     }
-  }, [list, doc, rotationFor, appearance.assembly])
+  }, [list, doc, rotationFor, appearance.assembly, geometryKey])
 
   const probing = useRef(false)
   useLayoutEffect(() => {
